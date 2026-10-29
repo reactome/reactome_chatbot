@@ -13,10 +13,11 @@ from langchain_classic.chains.combine_documents.base import (
 from langchain_classic.chains.retrieval import create_retrieval_chain
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import BasePromptTemplate, ChatPromptTemplate
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import Runnable, RunnablePassthrough
+
+from util.answer_text import AnswerTextParser
 
 
 def create_rag_chain(
@@ -42,6 +43,11 @@ def create_rag_chain(
             llm=llm,
             prompt=qa_prompt,
             document_prompt=document_prompt,
+            # Without this the chain hands back whatever `content` is, and under
+            # the Responses API that is a list of blocks. `state["answer"]` then
+            # carries reasoning items into the chat UI, the chat history and the
+            # checkpoint.
+            output_parser=AnswerTextParser(),
         )
         if format_document is None
         else _stuff_documents(llm, qa_prompt, format_document)
@@ -80,5 +86,5 @@ def _stuff_documents(
         )
         | qa_prompt
         | llm
-        | StrOutputParser()
+        | AnswerTextParser()
     ).with_config(run_name="stuff_documents_chain")
