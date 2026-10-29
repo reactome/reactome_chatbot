@@ -147,6 +147,11 @@ def _effort_setting(answer: bool) -> tuple[str, str]:
     return "llm.reasoning_effort", DEFAULT_REASONING_EFFORT
 
 
+#: Providers that reach OpenAI's API, through Chat Completions or Responses:
+#: what is true of one about parameters and checks is true of both.
+OPENAI_PROVIDERS = ("openai", "openai-responses")
+
+
 def resolve_model_parameters(
     provider: str, llm_config: "LLMConfig | None", *, answer: bool = False
 ) -> ModelParameters:
@@ -178,7 +183,7 @@ def resolve_model_parameters(
     if override is not None and override.strip() == "":
         override = None
 
-    if provider == "openai":
+    if provider in OPENAI_PROVIDERS:
         if configured_temperature is not None:
             raise ModelConfigError(
                 f"config.yml sets llm.temperature={configured_temperature} with "
@@ -315,6 +320,12 @@ def build_llm(
     match what `parameters` was resolved with. It is used only for the fix line
     when the check is refused. `check` sends the startup request for OpenAI
     (`check_model`); Ollama is never checked.
+
+    The key comes from LLM_API_KEY when it is set, and also travels in the
+    header LLM_API_KEY_HEADER names (Azure API Management reads only `api-key`;
+    see get_llm). Read here, so every model -- the chat's, the analysis
+    summary's, the evaluator's -- reaches the endpoint the same way. Unset, the
+    client reads OPENAI_API_KEY as it always has.
     """
     llm = get_llm(
         provider,
@@ -322,8 +333,10 @@ def build_llm(
         parameters=parameters,
         base_url=base_url,
         request_timeout=request_timeout,
+        api_key=os.getenv("LLM_API_KEY") or None,
+        api_key_header=os.getenv("LLM_API_KEY_HEADER") or None,
     )
-    if check and provider == "openai":
+    if check and provider in OPENAI_PROVIDERS:
         check_model(
             llm, provider=provider, model=model, parameters=parameters, answer=answer
         )
@@ -499,7 +512,10 @@ class AgentGraph:
         )
         embedding_base_url = os.getenv("OPENAI_BASE_URL", None)
         embedding: Embeddings = get_embedding(
-            "openai", embedding_model, base_url=embedding_base_url
+            "openai",
+            embedding_model,
+            base_url=embedding_base_url,
+            api_key=os.getenv("OPENAI_API_KEY"),
         )
 
         self.uncompiled_graph: dict[str, StateGraph] = create_profile_graphs(
