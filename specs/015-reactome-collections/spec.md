@@ -118,8 +118,8 @@ search.
 | FR-006 | Lists are joined with "; " and prose with a space. Line breaks are removed | Holds (`serialise`, `bundle_generator.py:90`) |
 | FR-007 | The release is read from the graph's `DBInfo.releaseNumber`, saved beside the CSVs, and must match the bundle's name | Holds (`fetch_release`, `neo4j_connector.py:734`; `check_release`, `bundle_generator.py:228`) |
 | FR-008 | Every CSV is checked against the definitions before anything is embedded | Holds (`check_csv`, `bundle_generator.py:261`) |
-| FR-009 | A rebuild replaces each store. The manifest is written last, and a bundle stays marked incomplete until then. An incomplete bundle is refused | Holds (`build_bundle`, `bundle_generator.py:346`; `read_manifest`, `src/util/bundle_manifest.py:57`) |
-| FR-010 | `make` for Reactome builds this bundle and reuses existing CSVs unless `--force`. `--disease-variant-tsv` is refused. Plant Reactome keeps the old path | Holds (`bin/embeddings_manager:102-104`; `generate_reactome_bundle`, `bundle_generator.py:390`) |
+| FR-009 | A rebuild replaces each store. The manifest is written last, and a bundle stays marked incomplete until then. An incomplete bundle is refused | Holds (`build_bundle`, `bundle_generator.py:367`; `read_manifest`, `src/util/bundle_manifest.py:57`) |
+| FR-010 | `make` for Reactome builds this bundle and reuses existing CSVs unless `--force`. `--disease-variant-tsv` is refused. Plant Reactome keeps the old path | Holds (`bin/embeddings_manager:102-104`; `generate_reactome_bundle`, `bundle_generator.py:414`) |
 | FR-011 | The retriever loads a manifest bundle's collections as built. A listed collection with no store stops startup; an unlisted store is ignored | Holds (`collection_layouts`, `load_keyword_documents`, `src/retrievers/csv_chroma.py:265, 299`) |
 | FR-012 | Vector search over-fetches only for bundles without a manifest | Holds (`vector_k`, `csv_chroma.py:294`) |
 | FR-013 | For a manifest bundle, the model sees each record's `url` and `protein_id` after its text. Neither is embedded | Holds (`show_fields`, `src/retrievers/reactome/rag.py:15`; `create_rag_chain`, `src/retrievers/rag_chain.py:22`) |
@@ -127,10 +127,11 @@ search.
 | FR-015 | The router returns only a source. Every Reactome question searches every collection | Holds (`QueryIntent`, `src/agent/tasks/intent_classifier.py:85`; `retrieve_documents`, `csv_chroma.py:508`) |
 | FR-016 | 2 rephrasings, and the prompt asks for exactly the configured number | Holds (`DEFAULT_ALTERNATES`, `multi_query_prompt`, `csv_chroma.py:86, 113`) |
 | FR-017 | 20 results per search; 10 per collection reach the model | Holds (`csv_chroma.py:147, 158`) |
-| FR-018 | The answer sweep's variant checks run on either layout | Holds (`src/evaluation/answer_sweep.py:65, 138, 148`) |
+| FR-018 | The answer sweep's variant checks run on either layout | Holds (`src/evaluation/answer_sweep.py:66, 139, 149`) |
 | FR-019 | `retrieval_baseline` loads and searches as the chatbot does, and refuses to compare captures from different layouts or depths | Holds (`bin/retrieval_baseline:92, 143, 327-334`) |
 | FR-020 | The CSV loader keeps empty fields unless asked not to | Holds (`skip_empty_fields`, `src/data_generation/metadata_csv_loader.py:40`) |
-| FR-021 (added 2026-12-01, from review) | The manifest records each CSV's checksum, and the retriever refuses a CSV that has changed since the build. The CSV-only command refuses a directory that already holds a built bundle | Holds (`csv_checksum`, `src/util/bundle_manifest.py:38`; `load_keyword_documents`, `csv_chroma.py:299`; `main`, `bundle_generator.py:427`) |
+| FR-021 (added 2026-12-01, from review) | The manifest records each CSV's checksum, and the retriever refuses a CSV that has changed since the build. The CSV-only command refuses a directory that already holds a built bundle | Holds (`csv_checksum`, `src/util/bundle_manifest.py:38`; `load_keyword_documents`, `csv_chroma.py:299`; `main`, `bundle_generator.py:451`) |
+| FR-022 (added 2026-12-01, from review) | A build removes the stores and CSVs no collection owns, left by an older bundle. The answer sweep counts a collection as installed only if the retriever searches it | Holds (`remove_strays`, `bundle_generator.py:347`; `_has_collection`, `src/evaluation/answer_sweep.py:268`) |
 
 ## Decisions (made by the requester)
 

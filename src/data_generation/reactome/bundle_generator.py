@@ -8,8 +8,9 @@ order chosen so that a mistake is caught before it costs anything:
    every list becomes one readable field. Nothing is written until everything
    has been fetched.
 2. Check the release and every CSV against the collection definitions.
-3. Embed each collection into its vector store.
-4. Write the manifest, last.
+3. Remove stores and CSVs no collection owns, left by an older bundle.
+4. Embed each collection into its vector store.
+5. Write the manifest, last.
 
 Existing CSVs are reused, so rebuilding with another embedding model does not
 query the graph again. The CSVs can also be written on their own, into
@@ -343,6 +344,26 @@ def _describe(
     }
 
 
+def remove_strays(bundle_dir: Path) -> list[str]:
+    """Remove stores and CSVs that are not one of the collections. Returns them.
+
+    An older bundle's `summations`, `complexes`, `ewas` and `disease_variants`
+    would otherwise stay: `push` would ship them, and anything reading the disk
+    would take them as installed.
+    """
+    names = {collection.name for collection in COLLECTIONS}
+    removed = []
+    for store in sorted(bundle_dir.glob("*/chroma.sqlite3")):
+        if store.parent.name not in names:
+            shutil.rmtree(store.parent)
+            removed.append(f"{store.parent.name}/")
+    for path in sorted((bundle_dir / CSV_DIR).glob("*.csv")):
+        if path.stem not in names:
+            path.unlink()
+            removed.append(f"{CSV_DIR}/{path.name}")
+    return removed
+
+
 def build_bundle(
     bundle_dir: Path, hf_model: str | None, device: str | None = None
 ) -> Path:
@@ -363,6 +384,9 @@ def build_bundle(
     marker.touch()
     manifest_path = bundle_dir / MANIFEST
     manifest_path.unlink(missing_ok=True)
+    removed = remove_strays(bundle_dir)
+    if removed:
+        print(f"Removed what no collection owns: {', '.join(removed)}")
 
     collections = {
         collection.name: _describe(

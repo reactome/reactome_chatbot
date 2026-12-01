@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from agent.graph import AgentGraph
 from agent.profile_names import ProfileName
 from reactome_mcp.session import is_configured
+from retrievers.csv_chroma import collection_layouts
 from util.config_yml import Config
 from util.embedding_environment import EmbeddingEnvironment
 
@@ -265,8 +266,9 @@ def _contains(haystack: str, needle: str) -> bool:
 
 
 def _has_collection(name: str) -> bool:
+    """Whether the retriever would search `name`, not just whether it is on disk."""
     bundle = EmbeddingEnvironment.get_dir("reactome")
-    return bool(bundle and (bundle / name / "chroma.sqlite3").exists())
+    return bool(bundle and name in collection_layouts(bundle))
 
 
 async def run(expectations: tuple[Expectation, ...], retries: int = 1) -> list[Result]:
