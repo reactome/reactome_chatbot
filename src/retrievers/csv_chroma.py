@@ -26,7 +26,7 @@ from data_generation.disease_variant import (
     CONTENT_COLUMNS as DISEASE_VARIANT_CONTENT_COLUMNS,
 )
 from data_generation.metadata_csv_loader import MetaDataCSVLoader
-from util.bundle_manifest import CollectionLayout, read_manifest
+from util.bundle_manifest import CollectionLayout, csv_checksum, read_manifest
 from util.logging import logging
 
 logger = logging.getLogger(__name__)
@@ -319,6 +319,13 @@ def load_keyword_documents(
             or None,
         )
     else:
+        # A CSV rewritten since the build no longer matches the vectors.
+        if csv_checksum(csv_path) != layout.csv_sha256:
+            raise ValueError(
+                f"{csv_path} has changed since its bundle was built, so keyword "
+                "search would not match the vectors. Rebuild the bundle with make, "
+                "which embeds the CSVs as they are now."
+            )
         # Exactly as the bundle was built.
         loader = MetaDataCSVLoader(
             file_path=str(csv_path),

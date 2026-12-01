@@ -6,6 +6,7 @@ read as before. A manifest that cannot be read raises, rather than being
 treated as absent.
 """
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,8 @@ from pathlib import Path
 MANIFEST = "manifest.json"
 
 #: Bumped whenever a reader would have to treat the manifest differently.
-SCHEMA_VERSION = 1
+#: 2 added each CSV's checksum.
+SCHEMA_VERSION = 2
 
 #: Present while a bundle is being built. A bundle that still has it did not
 #: finish, and has no manifest, so it would otherwise be read as an old one.
@@ -29,6 +31,14 @@ class CollectionLayout:
     metadata: tuple[str, ...]
     shown_to_model: tuple[str, ...]
     skip_empty_fields: bool
+    #: The CSV as it was embedded. The keyword index refuses one that differs.
+    csv_sha256: str
+
+
+def csv_checksum(path: Path) -> str:
+    """The sha256 of a collection's CSV."""
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 @dataclass(frozen=True)
@@ -62,7 +72,7 @@ def read_manifest(bundle_dir: Path) -> BundleManifest | None:
         if version != SCHEMA_VERSION:
             raise ValueError(
                 f"schema version {version}, and this code reads version "
-                f"{SCHEMA_VERSION}"
+                f"{SCHEMA_VERSION}. Rebuild the bundle with make"
             )
         collections = tuple(
             CollectionLayout(
@@ -71,6 +81,7 @@ def read_manifest(bundle_dir: Path) -> BundleManifest | None:
                 metadata=tuple(layout["metadata"]),
                 shown_to_model=tuple(layout["shown_to_model"]),
                 skip_empty_fields=bool(layout["skip_empty_fields"]),
+                csv_sha256=str(layout["csv_sha256"]),
             )
             for name, layout in data["collections"].items()
         )

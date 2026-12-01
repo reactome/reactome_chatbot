@@ -106,7 +106,7 @@ Plant Reactome included.
 `specs/010-search-page-answers/research.md:176-191`). Not re-measured with the deeper
 search.
 
-## Requirements of this work, and where they stand (checked 2026-11-27)
+## Requirements of this work, and where they stand (checked 2026-12-01)
 
 | ID | Required by the work | Today |
 |---|---|---|
@@ -114,22 +114,23 @@ search.
 | FR-002 | Every row has its identity and a web link, as single non-blank values. A row with a stable ID links to its Reactome page | Holds (`fetch_source`, `neo4j_connector.py:639`) |
 | FR-003 | Proteins are identified by `protein_id` and `url`, disease terms by `display_name` and `url` | Holds (`REQUIRED_COLUMNS_BY_SOURCE`, `neo4j_connector.py:633`) |
 | FR-004 | Each collection names its embedded, metadata and model-visible columns. Identifiers and links are never embedded | Holds (`src/data_generation/reactome/collection_definitions.py:65-179`) |
-| FR-005 | One CSV per collection. Every source is fetched before any CSV is written. A repeated record, or a column no definition places, stops the build | Holds (`collection_rows`, `write_collection_csvs`, `src/data_generation/reactome/bundle_generator.py:99, 192`) |
-| FR-006 | Lists are joined with "; " and prose with a space. Line breaks are removed | Holds (`serialise`, `bundle_generator.py:89`) |
-| FR-007 | The release is read from the graph's `DBInfo.releaseNumber`, saved beside the CSVs, and must match the bundle's name | Holds (`fetch_release`, `neo4j_connector.py:734`; `check_release`, `bundle_generator.py:227`) |
-| FR-008 | Every CSV is checked against the definitions before anything is embedded | Holds (`check_csv`, `bundle_generator.py:260`) |
-| FR-009 | A rebuild replaces each store. The manifest is written last, and a bundle stays marked incomplete until then. An incomplete bundle is refused | Holds (`build_bundle`, `bundle_generator.py:342`; `read_manifest`, `src/util/bundle_manifest.py:47`) |
-| FR-010 | `make` for Reactome builds this bundle and reuses existing CSVs unless `--force`. `--disease-variant-tsv` is refused. Plant Reactome keeps the old path | Holds (`bin/embeddings_manager:102-104`; `generate_reactome_bundle`, `bundle_generator.py:382`) |
+| FR-005 | One CSV per collection. Every source is fetched before any CSV is written. A repeated record, or a column no definition places, stops the build | Holds (`collection_rows`, `write_collection_csvs`, `src/data_generation/reactome/bundle_generator.py:100, 193`) |
+| FR-006 | Lists are joined with "; " and prose with a space. Line breaks are removed | Holds (`serialise`, `bundle_generator.py:90`) |
+| FR-007 | The release is read from the graph's `DBInfo.releaseNumber`, saved beside the CSVs, and must match the bundle's name | Holds (`fetch_release`, `neo4j_connector.py:734`; `check_release`, `bundle_generator.py:228`) |
+| FR-008 | Every CSV is checked against the definitions before anything is embedded | Holds (`check_csv`, `bundle_generator.py:261`) |
+| FR-009 | A rebuild replaces each store. The manifest is written last, and a bundle stays marked incomplete until then. An incomplete bundle is refused | Holds (`build_bundle`, `bundle_generator.py:346`; `read_manifest`, `src/util/bundle_manifest.py:57`) |
+| FR-010 | `make` for Reactome builds this bundle and reuses existing CSVs unless `--force`. `--disease-variant-tsv` is refused. Plant Reactome keeps the old path | Holds (`bin/embeddings_manager:102-104`; `generate_reactome_bundle`, `bundle_generator.py:390`) |
 | FR-011 | The retriever loads a manifest bundle's collections as built. A listed collection with no store stops startup; an unlisted store is ignored | Holds (`collection_layouts`, `load_keyword_documents`, `src/retrievers/csv_chroma.py:265, 299`) |
 | FR-012 | Vector search over-fetches only for bundles without a manifest | Holds (`vector_k`, `csv_chroma.py:294`) |
 | FR-013 | For a manifest bundle, the model sees each record's `url` and `protein_id` after its text. Neither is embedded | Holds (`show_fields`, `src/retrievers/reactome/rag.py:15`; `create_rag_chain`, `src/retrievers/rag_chain.py:22`) |
 | FR-014 | Citations use `st_id`, then the record's `url`, then `source` | Holds (`_citation_for`, `src/agent/graph.py:352`) |
-| FR-015 | The router returns only a source. Every Reactome question searches every collection | Holds (`QueryIntent`, `src/agent/tasks/intent_classifier.py:85`; `retrieve_documents`, `csv_chroma.py:501`) |
+| FR-015 | The router returns only a source. Every Reactome question searches every collection | Holds (`QueryIntent`, `src/agent/tasks/intent_classifier.py:85`; `retrieve_documents`, `csv_chroma.py:508`) |
 | FR-016 | 2 rephrasings, and the prompt asks for exactly the configured number | Holds (`DEFAULT_ALTERNATES`, `multi_query_prompt`, `csv_chroma.py:86, 113`) |
 | FR-017 | 20 results per search; 10 per collection reach the model | Holds (`csv_chroma.py:147, 158`) |
 | FR-018 | The answer sweep's variant checks run on either layout | Holds (`src/evaluation/answer_sweep.py:65, 138, 148`) |
 | FR-019 | `retrieval_baseline` loads and searches as the chatbot does, and refuses to compare captures from different layouts or depths | Holds (`bin/retrieval_baseline:92, 143, 327-334`) |
 | FR-020 | The CSV loader keeps empty fields unless asked not to | Holds (`skip_empty_fields`, `src/data_generation/metadata_csv_loader.py:40`) |
+| FR-021 (added 2026-12-01, from review) | The manifest records each CSV's checksum, and the retriever refuses a CSV that has changed since the build. The CSV-only command refuses a directory that already holds a built bundle | Holds (`csv_checksum`, `src/util/bundle_manifest.py:38`; `load_keyword_documents`, `csv_chroma.py:299`; `main`, `bundle_generator.py:427`) |
 
 ## Decisions (made by the requester)
 

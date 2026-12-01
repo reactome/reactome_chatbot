@@ -14,7 +14,8 @@ order chosen so that a mistake is caught before it costs anything:
 Existing CSVs are reused, so rebuilding with another embedding model does not
 query the graph again. The CSVs can also be written on their own, into
 <bundle-dir>/csv_files, without embedding anything, so the documents can be
-read before any embedding is paid for and `make` can then reuse them:
+read before any embedding is paid for and `make` can then reuse them. This
+refuses a directory that already holds a built bundle:
 
     NEO4J_URI=bolt://localhost:7687 NEO4J_USERNAME=neo4j NEO4J_PASSWORD=... \\
         PYTHONPATH=src python -m data_generation.reactome.bundle_generator <bundle-dir>
@@ -50,7 +51,7 @@ from data_generation.reactome.neo4j_connector import (
     fetch_release,
     fetch_source,
 )
-from util.bundle_manifest import INCOMPLETE, MANIFEST, SCHEMA_VERSION
+from util.bundle_manifest import INCOMPLETE, MANIFEST, SCHEMA_VERSION, csv_checksum
 from util.embedding_environment import release_from_name
 
 CSV_DIR = "csv_files"
@@ -321,9 +322,12 @@ def build_collection_store(
     return Counter(document.metadata[RECORD_TYPE] for document in documents)
 
 
-def _describe(collection: Collection, record_types: Counter[str]) -> dict[str, Any]:
+def _describe(
+    collection: Collection, record_types: Counter[str], checksum: str
+) -> dict[str, Any]:
     return {
         "csv": f"{CSV_DIR}/{collection.name}.csv",
+        "csv_sha256": checksum,
         "documents": sum(record_types.values()),
         "embedded": list(collection.embedded),
         "metadata": list(collection.metadata),
@@ -350,6 +354,8 @@ def build_bundle(
     release = check_release(bundle_dir)
     for collection in COLLECTIONS:
         check_csv(bundle_dir, collection)
+    # Taken before embedding, so they describe the CSVs that were embedded.
+    checksums = {c.name: csv_checksum(_csv_path(bundle_dir, c)) for c in COLLECTIONS}
 
     # Marked unfinished until the manifest is written, so a build that fails
     # halfway is refused rather than read as an old bundle.
@@ -360,7 +366,9 @@ def build_bundle(
 
     collections = {
         collection.name: _describe(
-            collection, build_collection_store(bundle_dir, collection, hf_model, device)
+            collection,
+            build_collection_store(bundle_dir, collection, hf_model, device),
+            checksums[collection.name],
         )
         for collection in COLLECTIONS
     }
@@ -421,12 +429,19 @@ def main(argv: list[str]) -> None:
         raise SystemExit(
             "usage: python -m data_generation.reactome.bundle_generator <bundle-dir>"
         )
+    bundle_dir = Path(argv[0])
+    # New CSVs under built stores would split keyword search from the vectors.
+    if (bundle_dir / MANIFEST).exists() or any(bundle_dir.glob("*/chroma.sqlite3")):
+        raise SystemExit(
+            f"{bundle_dir} already holds a built bundle. Write the CSVs into a new "
+            "directory, or rebuild it all with make --force."
+        )
     connector = Neo4jConnector(
         uri=os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
         user=os.environ.get("NEO4J_USERNAME"),
         password=os.environ.get("NEO4J_PASSWORD"),
     )
-    csv_dir = Path(argv[0]) / CSV_DIR
+    csv_dir = bundle_dir / CSV_DIR
     try:
         paths = write_collection_csvs(connector, csv_dir)
     finally:
