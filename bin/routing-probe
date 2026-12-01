@@ -1,8 +1,0 @@
-#!/usr/bin/env python3
-"""Retired: collection routing was removed, so there is nothing to probe.
-
-Kept because the beta deploy script (~/update-beta-chat.sh) still runs it and
-requires it to pass. Delete it once that script stops calling it.
-"""
-
-print("routing-probe: retired; collection routing was removed. Nothing to check.")

@@ -170,13 +170,8 @@ search.
   Stories 4 and 6 change answers on deploy, even before a new bundle ships.
 - **Variant answers are unchecked.** A protein row lists variant names and disease
   names separately. The sweep's ABCA1 and PTEN checks have not been run on it.
-- **The beta deploy script** still runs `bin/routing-probe`, now a stub that always
-  passes. Remove that step from `~/update-beta-chat.sh`, then the stub.
 - **Tests are not committed** for the queries' checks, the bundle build, the manifest,
   citation by link or the loader option. CI covers the retrieval changes only.
-- **The website contract** section on link citations, in
-  `specs/010-search-page-answers/contracts/answer_endpoint.md`, is written but not
-  committed.
 - **The first local message is lost.** Under `chainlit run`, the graph is built inside
   the first message: 58.7s for Release 98, against about 85s for the old bundle
   (`src/agent/registry.py:55`). That freezes the server, the browser reconnects, and
@@ -207,7 +202,8 @@ search.
 - **Citations** (`graph.py`): the link step.
 - **Deleted:** collection routing (the selection variable, its resolver, the router's
   collection rules and output field), the routing probe and its tests, and the
-  collection descriptions only the router read.
+  collection descriptions only the router read. The probe's stub, `bin/routing-probe`,
+  was deleted on 2026-12-01, from review.
 - **Also changed:** one release-name parser (`release_from_name`,
   `src/util/embedding_environment.py:8`); `csv_generator.py` marked obsolete for
   Reactome; the CSV loader's opt-in `skip_empty_fields`.
