@@ -7,6 +7,7 @@ answer the real chatbot gives.
 """
 
 import asyncio
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -17,8 +18,11 @@ from evaluation.answer_sweep import (
     EXPECTATIONS,
     Expectation,
     _contains,
+    _has_collection,
     run,
 )
+from util.bundle_manifest import MANIFEST, SCHEMA_VERSION
+from util.embedding_environment import EmbeddingEnvironment
 
 
 class StubGraph:
@@ -190,7 +194,7 @@ COLLECTION = (
         question="List the ABCA1 variants in Reactome.",
         why="Pathway-level prose instead of the variant.",
         must=("W590S",),
-        needs_collection="disease_variants",
+        needs_collection=("disease_variants", "entities"),
     ),
 )
 
@@ -217,6 +221,42 @@ def test_it_runs_once_the_collection_is_installed(
     assert not result.skipped
     assert not result.ok
     assert len(graph.asked) == 1
+
+
+@pytest.mark.parametrize("installed", ["disease_variants", "entities"])
+def test_it_runs_on_either_bundle_layout(
+    stub: Install, monkeypatch: pytest.MonkeyPatch, installed: str
+) -> None:
+    """The variants moved from disease_variants to entities; the check follows."""
+    graph = stub(["Defective ABCA1 causes Tangier Disease."])
+    monkeypatch.setattr(
+        "evaluation.answer_sweep._has_collection", lambda name: name == installed
+    )
+    (result,) = asyncio.run(run(COLLECTION))
+    assert not result.skipped
+    assert len(graph.asked) == 1
+
+
+def test_a_store_the_manifest_does_not_list_is_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep counts what the retriever searches, not what is on disk."""
+    for name in ("entities", "disease_variants"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "chroma.sqlite3").touch()
+    layout = {
+        "embedded": [],
+        "metadata": [],
+        "shown_to_model": [],
+        "skip_empty_fields": True,
+        "csv_sha256": "",
+    }
+    manifest = {"schema_version": SCHEMA_VERSION, "collections": {"entities": layout}}
+    (tmp_path / MANIFEST).write_text(json.dumps(manifest))
+    monkeypatch.setattr(EmbeddingEnvironment, "get_dir", lambda _key: tmp_path)
+
+    assert _has_collection("entities")
+    assert not _has_collection("disease_variants")
 
 
 def test_the_sweep_does_not_pay_for_a_web_search() -> None:

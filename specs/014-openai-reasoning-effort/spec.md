@@ -102,7 +102,7 @@ record exists.
 | FR-004 | Ollama keeps its temperature behaviour and is sent no reasoning effort | Holds |
 | FR-005 | Startup refuses: (a) `llm.temperature` with OpenAI, at any value, `1` included, because accepting the one value that does nothing would let an operator think they had chosen it; (b) `LLM_TEMPERATURE` with OpenAI; (c) either effort key with Ollama; (d) a level not listed in FR-003 | Holds. (a) to (c) in `resolve_model_parameters`, the same for both kinds of call; (d) when the config is parsed |
 | FR-006 | One shared decision for every model-building path (Story 3). The judge and the retrieval baseline read no `llm:` section | Holds (`resolve_model_parameters`, passed to `build_llm`, `graph.py:300`). Judge: `evaluator.py:290`; baseline: `bin/retrieval_baseline:170` |
-| FR-007 | The routing probe uses the deployment's `llm:` config | Holds (`src/evaluation/routing_probe.py:146`) |
+| FR-007 | The routing probe uses the deployment's `llm:` config | Retired 2026-11-26 with collection routing (spec 015); the probe is deleted |
 | FR-008 | The safety checker, intent classifier and completeness grader return valid structured output while a reasoning effort is sent | Verified at `medium` for one question each (R1). They now run at `low`, which was not verified |
 | FR-009 | The built-in default model is gpt-6-luna. A model named in `config.yml` or `LLM_MODEL` is kept | Holds (`graph.py:91`) |
 | FR-010 | Startup logs the provider, the model and both sets of parameters | Holds (`graph.py:424`) |
