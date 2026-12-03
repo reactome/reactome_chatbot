@@ -32,6 +32,23 @@ from util.embedding_environment import EmbeddingEnvironment
 logger = logging.getLogger(__name__)
 
 
+def live_loop_update(answer_llm: BaseChatModel) -> dict[str, Any]:
+    """What the live-data tool loop's copy of the answer model changes.
+
+    It streams, as the RAG chains' copies do. And it sends no reasoning effort
+    but "none": the loop binds function tools, and OpenAI refuses function tools
+    with any other reasoning effort on /v1/chat/completions ("Function tools
+    with reasoning_effort are not supported for gpt-6-luna"), so every live
+    question failed with a 400 on beta, 3 Dec 2026, where the answer model is
+    sent "medium" (spec 014's open item on live-data answers). A model sent no
+    reasoning effort is left as it is.
+    """
+    update: dict[str, Any] = {"streaming": True}
+    if getattr(answer_llm, "reasoning_effort", None) is not None:
+        update["reasoning_effort"] = "none"
+    return update
+
+
 class ReactToMeState(BaseState):
     active_sources: list[SourceName]
     # True when a live tool call failed, so a caller can tell an upstream error from an empty result.
@@ -52,7 +69,7 @@ class ReactToMeGraphBuilder(BaseGraphBuilder):
         # produced without streaming is invisible however correct it is.
         # Every round of the tool loop is an answer call: the last round's text
         # is the answer, and the rounds before it decide what it is built from.
-        self.live_llm = answer_llm.model_copy(update={"streaming": True})
+        self.live_llm = answer_llm.model_copy(update=live_loop_update(answer_llm))
 
         self.unsafe_answer_generator: Runnable = create_unsafe_answer_generator(
             answer_llm, streaming=True
