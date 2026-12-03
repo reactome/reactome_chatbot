@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 import openai
@@ -287,7 +287,10 @@ def _fix_for(exc: openai.APIError, *, answer: bool) -> str:
     """
     message = exc.message
     if isinstance(exc, openai.BadRequestError) and (
-        exc.param == "reasoning_effort" or "reasoning_effort" in message
+        # `reasoning.effort` is how the Responses API names it.
+        exc.param in ("reasoning_effort", "reasoning.effort")
+        or "reasoning_effort" in message
+        or "reasoning.effort" in message
     ):
         if exc.code == "unsupported_parameter" or "Unrecognized" in message:
             return (
@@ -300,7 +303,30 @@ def _fix_for(exc: openai.APIError, *, answer: bool) -> str:
             f"Set {key} to a level this model accepts (listed above), or "
             f"remove it to use {default}."
         )
-    return "Check OPENAI_API_KEY, LLM_BASE_URL and the model name."
+    return (
+        "Check the key (LLM_API_KEY, or OPENAI_API_KEY when that is unset), "
+        "LLM_BASE_URL and the model name."
+    )
+
+
+@dataclass(frozen=True)
+class LLMCredentials:
+    """The key to the endpoint `resolve_llm_model` resolves, and its header.
+
+    LLM_API_KEY, when set, and LLM_API_KEY_HEADER, the extra header it also
+    travels in (Azure API Management reads only `api-key`; see get_llm). The
+    key is kept out of repr, so a logged model choice cannot write it out.
+    """
+
+    api_key: str | None = field(default=None, repr=False)
+    api_key_header: str | None = None
+
+
+def llm_endpoint_credentials() -> LLMCredentials:
+    return LLMCredentials(
+        api_key=os.getenv("LLM_API_KEY") or None,
+        api_key_header=os.getenv("LLM_API_KEY_HEADER") or None,
+    )
 
 
 def build_llm(
@@ -312,6 +338,7 @@ def build_llm(
     request_timeout: float | None = None,
     check: bool,
     answer: bool = False,
+    credentials: "LLMCredentials | None" = None,
 ) -> BaseChatModel:
     """The one way to build a chat model: build, and optionally check.
 
@@ -322,11 +349,11 @@ def build_llm(
     when the check is refused. `check` sends the startup request for OpenAI
     (`check_model`); Ollama is never checked.
 
-    The key comes from LLM_API_KEY when it is set, and also travels in the
-    header LLM_API_KEY_HEADER names (Azure API Management reads only `api-key`;
-    see get_llm). Read here, so every model -- the chat's, the analysis
-    summary's, the evaluator's -- reaches the endpoint the same way. Unset, the
-    client reads OPENAI_API_KEY as it always has.
+    `credentials` is the key to `base_url`'s endpoint, from
+    `llm_endpoint_credentials()` for a model built for the endpoint
+    `resolve_llm_model` resolved. Without it the client reads OPENAI_API_KEY,
+    as it always has: the evaluator and the judge, which name no endpoint, must
+    not send the gateway's key to api.openai.com.
     """
     llm = get_llm(
         provider,
@@ -334,8 +361,8 @@ def build_llm(
         parameters=parameters,
         base_url=base_url,
         request_timeout=request_timeout,
-        api_key=os.getenv("LLM_API_KEY") or None,
-        api_key_header=os.getenv("LLM_API_KEY_HEADER") or None,
+        api_key=credentials.api_key if credentials else None,
+        api_key_header=credentials.api_key_header if credentials else None,
     )
     if check and provider in OPENAI_PROVIDERS:
         check_model(
@@ -474,6 +501,7 @@ class AgentGraph:
         # BM25 below, so a model or level the API rejects stops startup in
         # seconds -- the second only when its parameters differ from the first.
         # This is startup, so a refusal ends the process.
+        credentials = llm_endpoint_credentials()
         try:
             parameters = resolve_model_parameters(llm_provider, llm_config)
             answer_parameters = resolve_model_parameters(
@@ -486,6 +514,7 @@ class AgentGraph:
                 base_url=llm_base_url,
                 request_timeout=360.0,
                 check=True,
+                credentials=credentials,
             )
             answer_llm: BaseChatModel = build_llm(
                 llm_provider,
@@ -495,6 +524,7 @@ class AgentGraph:
                 request_timeout=360.0,
                 check=answer_parameters != parameters,
                 answer=True,
+                credentials=credentials,
             )
         except ModelConfigError as exc:
             raise SystemExit(str(exc)) from None

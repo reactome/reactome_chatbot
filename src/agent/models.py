@@ -1,6 +1,7 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
+import openai
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_huggingface import HuggingFaceEmbeddings, HuggingFaceEndpointEmbeddings
@@ -76,6 +77,19 @@ def get_embedding(
     raise ValueError(f"Unknown provider: {provider}")
 
 
+def _key_header_clients(
+    api_key: str | None, api_key_header: str | None
+) -> dict[str, Any]:
+    """HTTP clients that send the key in `api_key_header` too, or nothing."""
+    if not (api_key and api_key_header):
+        return {}
+    headers = {api_key_header: api_key}
+    return {
+        "http_client": openai.DefaultHttpxClient(headers=headers),
+        "http_async_client": openai.DefaultAsyncHttpxClient(headers=headers),
+    }
+
+
 def get_llm(
     provider: (
         Literal[
@@ -137,9 +151,14 @@ def get_llm(
             # bearer 401, both 200. An extra header is ignored by the
             # OpenAI-compatible servers that need only the bearer token, so this
             # stays off unless LLM_API_KEY_HEADER names it.
-            default_headers=(
-                {api_key_header: api_key} if api_key and api_key_header else None
-            ),
+            #
+            # On the HTTP clients, not `default_headers`: that is a plain dict
+            # field, so the key would be in repr(llm) and in the model's
+            # serialized kwargs, which Chainlit writes into every LLM step's
+            # settings in Postgres and sends over the socket (it drops only keys
+            # ending in `_api_key`). The client fields are excluded from both.
+            # The SDK's own client classes keep its timeouts and limits.
+            **_key_header_clients(api_key, api_key_header),
         )
     if provider == "ollama":
         return ChatOllama(
