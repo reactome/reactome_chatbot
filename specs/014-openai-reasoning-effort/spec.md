@@ -125,10 +125,14 @@ record exists.
 - **Live-data answers: failed, then fixed (3 Dec 2026).** The live loop uses function
   tools, and gpt-6-luna refuses them on /v1/chat/completions with any reasoning effort
   but `none` (a 400). Deployed to beta at 4da6a3f, every live question failed: the
-  sweep's "what species are in reactome" and "which release" answered nothing. The
-  loop's copy of the answer model now sends `none` (`live_loop_update`,
-  `src/agent/profiles/react_to_me.py`), and both pass on the sweep against the real
-  API. The loop gets no reasoning; using the Responses API instead would keep it.
+  sweep's "what species are in reactome" and "which release" answered nothing. Other
+  models refuse `none` itself (R1), so the loop is not sent it on a guess: at startup,
+  with the MCP configured, one tool-bound request asks the API, and only that refusal
+  switches the loop to `none` (`live_loop_model`, `src/agent/profiles/react_to_me.py`).
+  On beta's model the sweep then passes both questions against the real API. Where
+  the loop runs at `none` it gets no reasoning; the Responses API would keep it.
+  Whether chat-latest, gpt-5, gpt-6-astra, gpt-6.1-sol and o3 accept tools at their
+  effort was not tried.
 - **The graders at `low`** (FR-008), and the sweep, the streaming path and the
   command-line tools on the API, were not run.
 - **chat-latest** accepts only `medium` (R1), so with the default `low` it refuses to

@@ -2,10 +2,12 @@ import asyncio
 import logging
 from typing import Any, NotRequired, cast
 
+import openai
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import Runnable, RunnableConfig
+from langchain_openai import ChatOpenAI
 from langchain_openai.chat_models.base import OpenAIRefusalError
 from langgraph.graph.state import StateGraph
 
@@ -32,21 +34,67 @@ from util.embedding_environment import EmbeddingEnvironment
 logger = logging.getLogger(__name__)
 
 
-def live_loop_update(answer_llm: BaseChatModel) -> dict[str, Any]:
-    """What the live-data tool loop's copy of the answer model changes.
+#: A tool that is never run: the startup probe only needs the request to carry one.
+_PROBE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "probe",
+        "description": "Not used. Reply without calling it.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
 
-    It streams, as the RAG chains' copies do. And it sends no reasoning effort
-    but "none": the loop binds function tools, and OpenAI refuses function tools
-    with any other reasoning effort on /v1/chat/completions ("Function tools
-    with reasoning_effort are not supported for gpt-6-luna"), so every live
-    question failed with a 400 on beta, 3 Dec 2026, where the answer model is
-    sent "medium" (spec 014's open item on live-data answers). A model sent no
-    reasoning effort is left as it is.
+
+def _refuses_tools_with_effort(exc: openai.BadRequestError) -> bool:
+    """OpenAI's 400 for function tools sent with a reasoning effort it will not
+    combine with them: "Function tools with reasoning_effort are not supported
+    for gpt-6-luna in /v1/chat/completions. ... set reasoning_effort to 'none'."
     """
-    update: dict[str, Any] = {"streaming": True}
-    if getattr(answer_llm, "reasoning_effort", None) is not None:
-        update["reasoning_effort"] = "none"
-    return update
+    return "function tools with reasoning_effort" in str(exc).lower()
+
+
+def live_loop_model(answer_llm: BaseChatModel) -> BaseChatModel:
+    """The live-data tool loop's copy of the answer model.
+
+    It streams, as the RAG chains' copies do. Its reasoning effort is the
+    answer's unless the model refuses function tools at that effort. gpt-6-luna
+    on /v1/chat/completions accepts them only at "none", and on beta, 3 Dec
+    2026, every live question failed with that 400 (spec 014's open item on
+    live-data answers). Other models refuse "none" itself -- chat-latest, gpt-5,
+    gpt-6-astra, gpt-6.1-sol and o3 (research R1) -- so "none" is not sent on
+    a guess: one tool-bound request at startup asks the API, as `check_model`
+    asks it about the effort, and only that refusal switches the loop to
+    "none". The request is made only where the loop can run: an OpenAI model
+    sent an effort, with the MCP configured.
+    """
+    live = answer_llm.model_copy(update={"streaming": True})
+    if not isinstance(answer_llm, ChatOpenAI) or answer_llm.reasoning_effort is None:
+        return live
+    if not is_configured():
+        return live
+    try:
+        answer_llm.bind_tools([_PROBE_TOOL]).invoke("Reply with the single word OK.")
+    except openai.BadRequestError as exc:
+        if not _refuses_tools_with_effort(exc):
+            raise
+        logger.info(
+            "The live-data loop sends reasoning effort none: the model refuses "
+            "function tools at %s.",
+            answer_llm.reasoning_effort,
+        )
+        return answer_llm.model_copy(
+            update={"streaming": True, "reasoning_effort": "none"}
+        )
+    except openai.APIError as exc:
+        # No answer about the settings (unreachable, rate limited, 5xx): leave
+        # the loop as it is, as check_model does, and say so.
+        logger.warning(
+            "Could not check the live-data loop's model at startup (%s); "
+            "it keeps reasoning effort %s.",
+            type(exc).__name__,
+            answer_llm.reasoning_effort,
+        )
+    return live
 
 
 class ReactToMeState(BaseState):
@@ -69,7 +117,7 @@ class ReactToMeGraphBuilder(BaseGraphBuilder):
         # produced without streaming is invisible however correct it is.
         # Every round of the tool loop is an answer call: the last round's text
         # is the answer, and the rounds before it decide what it is built from.
-        self.live_llm = answer_llm.model_copy(update=live_loop_update(answer_llm))
+        self.live_llm = live_loop_model(answer_llm)
 
         self.unsafe_answer_generator: Runnable = create_unsafe_answer_generator(
             answer_llm, streaming=True
