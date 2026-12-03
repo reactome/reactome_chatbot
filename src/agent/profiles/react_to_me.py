@@ -49,8 +49,25 @@ def _refuses_tools_with_effort(exc: openai.BadRequestError) -> bool:
     """OpenAI's 400 for function tools sent with a reasoning effort it will not
     combine with them: "Function tools with reasoning_effort are not supported
     for gpt-6-luna in /v1/chat/completions. ... set reasoning_effort to 'none'."
+
+    Recognised by the parameter it names, or by that wording. The effort itself
+    has just been accepted without tools (`check_model`), so a refusal naming
+    it here is about the two together.
     """
-    return "function tools with reasoning_effort" in str(exc).lower()
+    return (
+        getattr(exc, "param", None) == "reasoning_effort"
+        or "function tools with reasoning_effort" in str(exc).lower()
+    )
+
+
+def _keep_effort(answer_llm: ChatOpenAI, exc: openai.APIError) -> None:
+    """Log why the loop keeps the answer's effort, in the API's words."""
+    logger.warning(
+        "The live-data loop keeps reasoning effort %s: its startup check got " "%s: %s",
+        answer_llm.reasoning_effort,
+        type(exc).__name__,
+        exc,
+    )
 
 
 def live_loop_model(answer_llm: BaseChatModel) -> BaseChatModel:
@@ -66,6 +83,11 @@ def live_loop_model(answer_llm: BaseChatModel) -> BaseChatModel:
     asks it about the effort, and only that refusal switches the loop to
     "none". The request is made only where the loop can run: an OpenAI model
     sent an effort, with the MCP configured.
+
+    Any other outcome keeps the answer's effort and never stops startup: the
+    loop is one path among several, and refusing to start over it would take
+    the retrieval answers down too. A refusal for another reason is logged with
+    the API's words; live questions then fail as they would have before.
     """
     live = answer_llm.model_copy(update={"streaming": True})
     if not isinstance(answer_llm, ChatOpenAI) or answer_llm.reasoning_effort is None:
@@ -75,25 +97,18 @@ def live_loop_model(answer_llm: BaseChatModel) -> BaseChatModel:
     try:
         answer_llm.bind_tools([_PROBE_TOOL]).invoke("Reply with the single word OK.")
     except openai.BadRequestError as exc:
-        if not _refuses_tools_with_effort(exc):
-            raise
-        logger.info(
-            "The live-data loop sends reasoning effort none: the model refuses "
-            "function tools at %s.",
-            answer_llm.reasoning_effort,
-        )
-        return answer_llm.model_copy(
-            update={"streaming": True, "reasoning_effort": "none"}
-        )
+        if _refuses_tools_with_effort(exc):
+            logger.info(
+                "The live-data loop sends reasoning effort none: the model "
+                "refuses function tools at %s.",
+                answer_llm.reasoning_effort,
+            )
+            return answer_llm.model_copy(
+                update={"streaming": True, "reasoning_effort": "none"}
+            )
+        _keep_effort(answer_llm, exc)
     except openai.APIError as exc:
-        # No answer about the settings (unreachable, rate limited, 5xx): leave
-        # the loop as it is, as check_model does, and say so.
-        logger.warning(
-            "Could not check the live-data loop's model at startup (%s); "
-            "it keeps reasoning effort %s.",
-            type(exc).__name__,
-            answer_llm.reasoning_effort,
-        )
+        _keep_effort(answer_llm, exc)
     return live
 
 

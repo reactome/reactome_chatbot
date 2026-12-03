@@ -25,12 +25,14 @@ LUNA_REFUSAL = (
 )
 
 
-def _bad_request(message: str) -> openai.BadRequestError:
+def _bad_request(message: str, param: str | None) -> openai.BadRequestError:
+    """In the shape langchain-openai re-raises: "Error code: 400 - {body}"."""
     request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    body = {"error": {"message": message, "param": param}}
     return openai.BadRequestError(
-        message,
+        f"Error code: 400 - {body}",
         response=httpx.Response(400, request=request),
-        body={"error": {"message": message, "param": "reasoning_effort"}},
+        body=body["error"],
     )
 
 
@@ -72,7 +74,7 @@ def _answer_model(
 def test_refused_tools_at_its_effort_the_loop_sends_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    answers = _Answers(_bad_request(LUNA_REFUSAL))
+    answers = _Answers(_bad_request(LUNA_REFUSAL, "reasoning_effort"))
     answer = _answer_model(monkeypatch, "medium", answers)
     live = live_loop_model(answer)
     assert isinstance(live, ChatOpenAI)
@@ -96,10 +98,26 @@ def test_tools_accepted_at_its_effort_the_loop_keeps_it(
 
 
 @pytest.mark.usefixtures("_mcp_configured")
-def test_another_refusal_stops_startup(monkeypatch: pytest.MonkeyPatch) -> None:
-    answers = _Answers(_bad_request("Invalid schema for function 'probe'"))
-    with pytest.raises(openai.BadRequestError):
-        live_loop_model(_answer_model(monkeypatch, "medium", answers))
+def test_refused_for_effort_in_other_words_the_loop_sends_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Recognised by the parameter named, should the wording change.
+    answers = _Answers(_bad_request("Not supported with tools.", "reasoning_effort"))
+    live = live_loop_model(_answer_model(monkeypatch, "medium", answers))
+    assert isinstance(live, ChatOpenAI)
+    assert live.reasoning_effort == "none"
+
+
+@pytest.mark.usefixtures("_mcp_configured")
+def test_another_refusal_keeps_the_effort_and_starts(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Startup goes on: the retrieval answers do not depend on the loop.
+    answers = _Answers(_bad_request("Invalid schema for function 'probe'", "tools"))
+    live = live_loop_model(_answer_model(monkeypatch, "medium", answers))
+    assert isinstance(live, ChatOpenAI)
+    assert live.reasoning_effort == "medium"
+    assert "Invalid schema for function 'probe'" in caplog.text
 
 
 @pytest.mark.usefixtures("_mcp_configured")
@@ -113,7 +131,7 @@ def test_no_answer_keeps_the_effort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_no_request_without_the_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(react_to_me, "is_configured", lambda: False)
-    answers = _Answers(_bad_request(LUNA_REFUSAL))
+    answers = _Answers(_bad_request(LUNA_REFUSAL, "reasoning_effort"))
     live = live_loop_model(_answer_model(monkeypatch, "medium", answers))
     assert isinstance(live, ChatOpenAI)
     assert live.reasoning_effort == "medium"
@@ -124,7 +142,7 @@ def test_no_request_without_the_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_no_request_for_a_model_sent_no_effort(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    answers = _Answers(_bad_request(LUNA_REFUSAL))
+    answers = _Answers(_bad_request(LUNA_REFUSAL, "reasoning_effort"))
     live = live_loop_model(_answer_model(monkeypatch, None, answers))
     assert isinstance(live, ChatOpenAI)
     assert live.reasoning_effort is None
