@@ -19,8 +19,10 @@ artefact, so the same token at the same tier yields the same data.
 """
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
@@ -136,6 +138,38 @@ def seeded_turn(
     ]
 
 
+#: A Reactome stable identifier, which the website shows at its detail page.
+_STABLE_ID = re.compile(r"R-[A-Z]{3,4}-\d+(\.\d+)?")
+
+
+def _source_href(identifier: str) -> str | None:
+    """Where a cited source opens, as the search page links it, or None.
+
+    A stable identifier goes to its detail page on this site, as the search
+    page's own source chips do (`citationHref`); anything else must be an
+    http(s) address. The identifiers are model output, so a `javascript:` or
+    otherwise unusable one is dropped rather than linked. Characters that
+    would end a markdown link early -- a space or a parenthesis -- are
+    percent-encoded.
+    """
+    if _STABLE_ID.fullmatch(identifier):
+        return f"/content/detail/{identifier}"
+    parts = urlsplit(identifier)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return quote(identifier, safe=":/?#@!$&'*+,;=%-._~")
+
+
+def _shown_sources(citations: tuple[tuple[str, str], ...]) -> str:
+    """The answer's sources as links, as the search page listed them."""
+    lines = []
+    for identifier, name in citations:
+        href = _source_href(identifier)
+        if href is not None:
+            lines.append(f"- [{escape(name)}]({href})")
+    return ("**Sources**\n" + "\n".join(lines) + "\n\n") if lines else ""
+
+
 def shown_to_reader(handoff: Handoff) -> str:
     """What the reader sees when the tab opens. Their own text, verbatim."""
     if isinstance(handoff, SearchHandoff):
@@ -146,6 +180,9 @@ def shown_to_reader(handoff: Handoff) -> str:
             # whoever opened it (review, area 1a).
             f"Continuing from your search: **{escape(handoff.question)}**\n\n"
             f"{inert_html(handoff.summary)}\n\n"
+            # The sources the search page showed under the answer, so the
+            # reader keeps them here too (feedback from use).
+            f"{_shown_sources(handoff.citations)}"
             "---\nAsk a follow-up question."
         )
     return (
