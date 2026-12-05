@@ -171,6 +171,113 @@ class TestSearchTurns:
         assert "what does CDK5 phosphorylate?" in shown
         assert "CDK5 phosphorylates tau." in shown
 
+    def test_the_reader_sees_the_answers_sources_as_links(self) -> None:
+        # Feedback from use: the search page listed the sources under the
+        # answer, and continuing in the chat lost them.
+        from handoff.store import SearchHandoff
+
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="what does CDK5 phosphorylate?",
+                summary="CDK5 phosphorylates tau.",
+                citations=(
+                    ("R-HSA-8862803", "Deregulated CDK5 triggers tau"),
+                    ("https://reactome.org/userguide (old)", "User guide"),
+                    ("", "no identifier"),
+                    ("javascript:alert(1)", "a script"),
+                ),
+                created_at=time.time(),
+            )
+        )
+        assert (
+            "- [Deregulated CDK5 triggers tau](/content/detail/R-HSA-8862803)" in shown
+        )
+        # A space or parenthesis would end the markdown link early.
+        assert "- [User guide](https://reactome.org/userguide%20%28old%29)" in shown
+        # Unusable sources are left out rather than shown as dead or live script.
+        assert "no identifier" not in shown
+        assert "javascript" not in shown
+        assert "a script" not in shown
+        # Between the answer and the prompt for a follow-up.
+        assert shown.index("**Sources**") > shown.index("CDK5 phosphorylates tau.")
+        assert shown.index("**Sources**") < shown.index("Ask a follow-up question.")
+
+    def test_a_name_in_a_source_link_is_escaped(self) -> None:
+        # A "]" in a name would close the link label; "<" would be markup.
+        from handoff.store import SearchHandoff
+
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(("R-HSA-1", "x] <b>y</b>"),),
+                created_at=time.time(),
+            )
+        )
+        assert "- [x\\] \\<b\\>y\\</b\\>](/content/detail/R-HSA-1)" in shown
+
+    def test_no_sources_heading_without_sources(self) -> None:
+        from handoff.store import SearchHandoff
+
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(("", "no identifier"),),
+                created_at=time.time(),
+            )
+        )
+        assert "Sources" not in shown
+
+    def test_an_unreadable_or_disguised_address_is_left_out(self) -> None:
+        # Review: `urlsplit` raises on these, which left the reader's message
+        # unsent; and it skips a leading space or control character that the
+        # link would keep, linking a relative address that goes nowhere.
+        from handoff.store import SearchHandoff
+
+        unusable = [
+            "https://[::1/",
+            "https://x]y/",
+            " https://reactome.org/x",
+            "\thttps://reactome.org",
+            "ht\ntp://evil.com",
+            "//evil.com",
+            "data:text/html,x",
+            "https:\\\\evil.com",
+        ]
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(
+                    *((address, f"source {i}") for i, address in enumerate(unusable)),
+                    ("HTTPS://reactome.org/ok", "fine"),
+                ),
+                created_at=time.time(),
+            )
+        )
+        assert "- [fine](HTTPS://reactome.org/ok)" in shown
+        assert "source" not in shown
+
+    def test_a_source_without_a_name_is_labelled_by_its_identifier(self) -> None:
+        from handoff.store import SearchHandoff
+
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(("R-ALL-29356", ""), ("R-OSA-9640713.1", "a plant one")),
+                created_at=time.time(),
+            )
+        )
+        assert "- [R-ALL-29356](/content/detail/R-ALL-29356)" in shown
+        assert "- [a plant one](/content/detail/R-OSA-9640713.1)" in shown
+
 
 def test_an_empty_answer_is_never_kept() -> None:
     # Continuing it would open a chat on nothing and call it the reader's.
