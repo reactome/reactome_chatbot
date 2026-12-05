@@ -232,6 +232,52 @@ class TestSearchTurns:
         )
         assert "Sources" not in shown
 
+    def test_an_unreadable_or_disguised_address_is_left_out(self) -> None:
+        # Review: `urlsplit` raises on these, which left the reader's message
+        # unsent; and it skips a leading space or control character that the
+        # link would keep, linking a relative address that goes nowhere.
+        from handoff.store import SearchHandoff
+
+        unusable = [
+            "https://[::1/",
+            "https://x]y/",
+            " https://reactome.org/x",
+            "\thttps://reactome.org",
+            "ht\ntp://evil.com",
+            "//evil.com",
+            "data:text/html,x",
+            "https:\\\\evil.com",
+        ]
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(
+                    *((address, f"source {i}") for i, address in enumerate(unusable)),
+                    ("HTTPS://reactome.org/ok", "fine"),
+                ),
+                created_at=time.time(),
+            )
+        )
+        assert "- [fine](HTTPS://reactome.org/ok)" in shown
+        assert "source" not in shown
+
+    def test_a_source_without_a_name_is_labelled_by_its_identifier(self) -> None:
+        from handoff.store import SearchHandoff
+
+        shown = seed.shown_to_reader(
+            SearchHandoff(
+                kind="search",
+                question="q",
+                summary="a",
+                citations=(("R-ALL-29356", ""), ("R-OSA-9640713.1", "a plant one")),
+                created_at=time.time(),
+            )
+        )
+        assert "- [R-ALL-29356](/content/detail/R-ALL-29356)" in shown
+        assert "- [a plant one](/content/detail/R-OSA-9640713.1)" in shown
+
 
 def test_an_empty_answer_is_never_kept() -> None:
     # Continuing it would open a chat on nothing and call it the reader's.

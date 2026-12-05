@@ -147,14 +147,25 @@ def _source_href(identifier: str) -> str | None:
 
     A stable identifier goes to its detail page on this site, as the search
     page's own source chips do (`citationHref`); anything else must be an
-    http(s) address. The identifiers are model output, so a `javascript:` or
-    otherwise unusable one is dropped rather than linked. Characters that
-    would end a markdown link early -- a space or a parenthesis -- are
-    percent-encoded.
+    http(s) address. The identifiers come from the retrieved documents'
+    metadata, and this is a second check, not the only one: a `javascript:`
+    or otherwise unusable source is dropped rather than linked. The address
+    checked is the address linked: `urlsplit` would skip a leading space or
+    control character that the link would keep, so those are refused, and an
+    address `urlsplit` cannot read at all is dropped rather than left to end
+    the reader's message. Characters that would end a markdown link early --
+    a space or a parenthesis -- are percent-encoded.
     """
     if _STABLE_ID.fullmatch(identifier):
         return f"/content/detail/{identifier}"
-    parts = urlsplit(identifier)
+    if identifier != identifier.strip() or any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F for ch in identifier
+    ):
+        return None
+    try:
+        parts = urlsplit(identifier)
+    except ValueError:
+        return None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
     return quote(identifier, safe=":/?#@!$&'*+,;=%-._~")
@@ -166,7 +177,9 @@ def _shown_sources(citations: tuple[tuple[str, str], ...]) -> str:
     for identifier, name in citations:
         href = _source_href(identifier)
         if href is not None:
-            lines.append(f"- [{escape(name)}]({href})")
+            # A source with no name is labelled by its identifier, not shown
+            # as a bullet with nothing to click.
+            lines.append(f"- [{escape(name.strip() or identifier)}]({href})")
     return ("**Sources**\n" + "\n".join(lines) + "\n\n") if lines else ""
 
 
