@@ -25,6 +25,8 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 
+from util.answer_text import answer_text
+
 logger = logging.getLogger(__name__)
 
 #: Tool calls run per round; the rest are answered without running.
@@ -173,15 +175,9 @@ async def answer_from_live_services(
         )
         reply = await llm.ainvoke(messages, config)
 
-    content: Any = reply.content
-    if isinstance(content, list):
-        # Some providers return content blocks rather than a string.
-        text = "".join(
-            block.get("text", "") if isinstance(block, dict) else str(block)
-            for block in content
-        )
-    else:
-        text = str(content)
+    # Content blocks under the Responses API: the text blocks only, never a
+    # reasoning item (util.answer_text, shared with the RAG answer).
+    text = answer_text(reply)
 
     if not text.strip():
         # A model still trying to call tools after the cap leaves no text.

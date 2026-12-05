@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent.graph import build_llm
+from agent.graph import build_llm, llm_endpoint_credentials
 from agent.registry import get_graph
 from analysis.client import current_release, fetch_not_found, fetch_result
 from analysis.disclosure import Tier, for_tier
@@ -355,6 +355,8 @@ def _summary_llm() -> Any:
         request_timeout=90.0,
         check=False,
         answer=True,
+        # The chat's endpoint, so the chat's key (LLM_API_KEY), if it has one.
+        credentials=llm_endpoint_credentials(),
     )
 
 

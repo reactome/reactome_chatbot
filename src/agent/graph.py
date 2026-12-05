@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 import openai
@@ -23,6 +23,7 @@ from agent.profile_names import ProfileName
 from agent.profiles import create_profile_graphs
 from agent.profiles.base import InputState, OutputState
 from reactome_mcp.session import get_mcp_tools
+from util.answer_text import answer_text
 from util.config_yml.models import LLMConfig
 from util.embedding_environment import EmbeddingEnvironment
 from util.logging import logging
@@ -147,6 +148,11 @@ def _effort_setting(answer: bool) -> tuple[str, str]:
     return "llm.reasoning_effort", DEFAULT_REASONING_EFFORT
 
 
+#: Providers that reach OpenAI's API, through Chat Completions or Responses:
+#: what is true of one about parameters and checks is true of both.
+OPENAI_PROVIDERS = ("openai", "openai-responses")
+
+
 def resolve_model_parameters(
     provider: str, llm_config: "LLMConfig | None", *, answer: bool = False
 ) -> ModelParameters:
@@ -178,7 +184,7 @@ def resolve_model_parameters(
     if override is not None and override.strip() == "":
         override = None
 
-    if provider == "openai":
+    if provider in OPENAI_PROVIDERS:
         if configured_temperature is not None:
             raise ModelConfigError(
                 f"config.yml sets llm.temperature={configured_temperature} with "
@@ -281,7 +287,10 @@ def _fix_for(exc: openai.APIError, *, answer: bool) -> str:
     """
     message = exc.message
     if isinstance(exc, openai.BadRequestError) and (
-        exc.param == "reasoning_effort" or "reasoning_effort" in message
+        # `reasoning.effort` is how the Responses API names it.
+        exc.param in ("reasoning_effort", "reasoning.effort")
+        or "reasoning_effort" in message
+        or "reasoning.effort" in message
     ):
         if exc.code == "unsupported_parameter" or "Unrecognized" in message:
             return (
@@ -294,7 +303,30 @@ def _fix_for(exc: openai.APIError, *, answer: bool) -> str:
             f"Set {key} to a level this model accepts (listed above), or "
             f"remove it to use {default}."
         )
-    return "Check OPENAI_API_KEY, LLM_BASE_URL and the model name."
+    return (
+        "Check the key (LLM_API_KEY, or OPENAI_API_KEY when that is unset), "
+        "LLM_BASE_URL and the model name."
+    )
+
+
+@dataclass(frozen=True)
+class LLMCredentials:
+    """The key to the endpoint `resolve_llm_model` resolves, and its header.
+
+    LLM_API_KEY, when set, and LLM_API_KEY_HEADER, the extra header it also
+    travels in (Azure API Management reads only `api-key`; see get_llm). The
+    key is kept out of repr, so a logged model choice cannot write it out.
+    """
+
+    api_key: str | None = field(default=None, repr=False)
+    api_key_header: str | None = None
+
+
+def llm_endpoint_credentials() -> LLMCredentials:
+    return LLMCredentials(
+        api_key=os.getenv("LLM_API_KEY") or None,
+        api_key_header=os.getenv("LLM_API_KEY_HEADER") or None,
+    )
 
 
 def build_llm(
@@ -306,6 +338,7 @@ def build_llm(
     request_timeout: float | None = None,
     check: bool,
     answer: bool = False,
+    credentials: "LLMCredentials | None" = None,
 ) -> BaseChatModel:
     """The one way to build a chat model: build, and optionally check.
 
@@ -315,6 +348,12 @@ def build_llm(
     match what `parameters` was resolved with. It is used only for the fix line
     when the check is refused. `check` sends the startup request for OpenAI
     (`check_model`); Ollama is never checked.
+
+    `credentials` is the key to `base_url`'s endpoint, from
+    `llm_endpoint_credentials()` for a model built for the endpoint
+    `resolve_llm_model` resolved. Without it the client reads OPENAI_API_KEY,
+    as it always has: the evaluator and the judge, which name no endpoint, must
+    not send the gateway's key to api.openai.com.
     """
     llm = get_llm(
         provider,
@@ -322,8 +361,10 @@ def build_llm(
         parameters=parameters,
         base_url=base_url,
         request_timeout=request_timeout,
+        api_key=credentials.api_key if credentials else None,
+        api_key_header=credentials.api_key_header if credentials else None,
     )
-    if check and provider == "openai":
+    if check and provider in OPENAI_PROVIDERS:
         check_model(
             llm, provider=provider, model=model, parameters=parameters, answer=answer
         )
@@ -460,6 +501,7 @@ class AgentGraph:
         # BM25 below, so a model or level the API rejects stops startup in
         # seconds -- the second only when its parameters differ from the first.
         # This is startup, so a refusal ends the process.
+        credentials = llm_endpoint_credentials()
         try:
             parameters = resolve_model_parameters(llm_provider, llm_config)
             answer_parameters = resolve_model_parameters(
@@ -472,6 +514,7 @@ class AgentGraph:
                 base_url=llm_base_url,
                 request_timeout=360.0,
                 check=True,
+                credentials=credentials,
             )
             answer_llm: BaseChatModel = build_llm(
                 llm_provider,
@@ -481,6 +524,7 @@ class AgentGraph:
                 request_timeout=360.0,
                 check=answer_parameters != parameters,
                 answer=True,
+                credentials=credentials,
             )
         except ModelConfigError as exc:
             raise SystemExit(str(exc)) from None
@@ -499,7 +543,10 @@ class AgentGraph:
         )
         embedding_base_url = os.getenv("OPENAI_BASE_URL", None)
         embedding: Embeddings = get_embedding(
-            "openai", embedding_model, base_url=embedding_base_url
+            "openai",
+            embedding_model,
+            base_url=embedding_base_url,
+            api_key=os.getenv("OPENAI_API_KEY"),
         )
 
         self.uncompiled_graph: dict[str, StateGraph] = create_profile_graphs(
@@ -763,10 +810,10 @@ class AgentGraph:
             if event.get("metadata", {}).get("langgraph_node") != ANSWER_NODE:
                 continue
 
-            text = getattr(event["data"].get("chunk"), "content", "")
+            text = answer_text(event["data"].get("chunk"))
             if text:
                 answered = True
-                yield AnswerEvent(kind="token", text=str(text))
+                yield AnswerEvent(kind="token", text=text)
 
         yield AnswerEvent(
             kind="done", state="answered" if answered else "nothing_found"
