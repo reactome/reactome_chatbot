@@ -41,6 +41,9 @@ jobs:
             - name: Type check
               run: poetry run mypy
 
+            - name: Check initdb schema against chainlit
+              run: poetry run python bin/check_schema.py
+
     test:
         runs-on: ubuntu-latest
         steps:
