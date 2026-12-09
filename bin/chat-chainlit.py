@@ -16,6 +16,7 @@ from chainlit.config import config as chainlit_config
 from chainlit.context import context
 from chainlit.data.base import BaseDataLayer
 from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
+from chainlit.langchain.callbacks import GenerationHelper
 from chainlit.oauth_providers import providers
 from chainlit.session import WebsocketSession
 from chainlit.types import ThreadDict
@@ -60,6 +61,7 @@ from util.chainlit_helpers import (
 )
 from util.config_yml import Config
 from util.config_yml.messages import TriggerEvent
+from util.generation_settings import patch_llm_settings
 from util.logging import logging
 from util.markdown import escape_directives
 from util.orcid_provider import ORCIDOAuthProvider
@@ -73,6 +75,11 @@ from util.secrets import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Structured output binds a pydantic class as response_format, and chainlit
+# hands the request kwargs to the data layer unchanged. Convert them for
+# storage before the first session opens. Issue #320.
+patch_llm_settings(GenerationHelper)
 
 load_dotenv()
 # Before anything reads os.environ. Docker secrets, where mounted, take
