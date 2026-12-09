@@ -41,7 +41,12 @@ CREATE TABLE IF NOT EXISTS steps (
     "generation" JSONB,
     "showInput" TEXT,
     "language" TEXT,
-    "indent" INT
+    "indent" INT,
+    "command" TEXT,
+    "modes" JSONB,
+    "defaultOpen" BOOLEAN,
+    "autoCollapse" BOOLEAN,
+    "icon" TEXT
 );
 
 CREATE TABLE IF NOT EXISTS elements (
@@ -57,7 +62,11 @@ CREATE TABLE IF NOT EXISTS elements (
     "page" INT,
     "language" TEXT,
     "forId" UUID,
-    "mime" TEXT
+    "mime" TEXT,
+    "path" TEXT,
+    "props" JSONB,
+    "autoPlay" BOOLEAN,
+    "playerConfig" JSONB
 );
 
 CREATE TABLE IF NOT EXISTS feedbacks (

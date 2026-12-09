@@ -33,6 +33,7 @@ echo "checks:"
 step "ruff check"  "$PY" -m ruff check .
 step "ruff format" "$PY" -m ruff format --check .
 step "mypy"        "$PY" -m mypy
+step "schema"      "$PY" bin/check_schema.py
 step "pytest"      "$PY" -m pytest
 rm -f /tmp/checks-$$.log
 
