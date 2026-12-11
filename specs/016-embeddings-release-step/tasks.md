@@ -13,7 +13,7 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 ## Phase 1: Setup
 
-- [ ] T001 The spec, plan, research, contract and these tasks (`specs/016-embeddings-release-step/`)
+- [x] T001 The spec, plan, research, contract and these tasks (`specs/016-embeddings-release-step/`) (#333)
 
 ## Phase 2: Foundational
 
