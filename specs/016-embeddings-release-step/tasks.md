@@ -17,31 +17,31 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 ## Phase 2: Foundational
 
-- [ ] T002 Move `S3_BUCKET` and `S3_PREFIX` from `bin/embeddings_manager` to
+- [x] T002 Move `S3_BUCKET` and `S3_PREFIX` from `bin/embeddings_manager` to
   `src/util/embedding_environment.py`, imported back by `embeddings_manager`
-  (constitution V); a test pins the values, so the move changes nothing
-- [ ] T003 `embeddings_manager make`: `--neo4j-username` and `--neo4j-password`
+  (constitution V); a test pins the values, so the move changes nothing (#334)
+- [x] T003 `embeddings_manager make`: `--neo4j-username` and `--neo4j-password`
   default to `NEO4J_USERNAME` and `NEO4J_PASSWORD`, the names `bundle_generator`
-  already reads, so a password need not be an argument (research R4)
+  already reads, so a password need not be an argument (research R4) (#334)
 
 ## Phase 3: User Story 2 - Nothing unfit is published (P1)
 
-- [ ] T004 [US2] `src/data_generation/reactome/release_bundle.py`, `check`: the six
-  checks of research R7 and the report
-- [ ] T005 [US2] `tests/data_generation/test_release_bundle.py`: a good bundle built
+- [x] T004 [US2] `src/data_generation/reactome/release_bundle.py`, `check`: the six
+  checks of research R7 and the report (#334)
+- [x] T005 [US2] `tests/data_generation/test_release_bundle.py`: a good bundle built
   from fake embeddings passes; each broken one (a collection missing, empty, a count
   off, a CSV changed, unfinished, another release or model, chromadb 1.x, a drop
   against the previous manifest) fails with its reason; the previous manifest is read
-  from a zip through ranged reads
+  from a zip through ranged reads (#334)
 
 ## Phase 4: User Story 3 - The bundle is published once (P1)
 
-- [ ] T006 [US3] `release_bundle absent` and `publish`: existence by `HEAD` (200, 404,
+- [x] T006 [US3] `release_bundle absent` and `publish`: existence by `HEAD` (200, 404,
   anything else), the archive as `push` makes it, a conditional `PutObject`, the
-  anonymous read-back, the archive removed afterwards (research R6)
-- [ ] T007 [US3] Tests with a stubbed S3 client: absent/present/forbidden; publish
+  anonymous read-back, the archive removed afterwards (research R6) (#334)
+- [x] T007 [US3] Tests with a stubbed S3 client: absent/present/forbidden; publish
   refuses an unchecked bundle, a taken key (`PreconditionFailed`), an archive over
-  5 GB, and a bundle not readable anonymously; the archive opens with `pull`'s layout
+  5 GB, and a bundle not readable anonymously; the archive opens with `pull`'s layout (#334)
 
 ## Phase 5: User Story 1 - The release builds the bundle (P1)
 
