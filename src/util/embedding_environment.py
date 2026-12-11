@@ -1,8 +1,15 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO_ROOT: Path = Path(__file__).parent.parent.parent
 EM_ARCHIVE: Path = REPO_ROOT / "embeddings"
 EM_CURRENT: Path = EM_ARCHIVE / "current"
+
+#: Where published bundles live: one zip per bundle, at
+#: S3_PREFIX/<model>/<db>/<version>, readable without credentials. Shared by
+#: bin/embeddings_manager (push, pull, ls-remote) and the release step
+#: (data_generation.reactome.release_bundle), so the two cannot disagree.
+S3_BUCKET = "download.reactome.org"
+S3_PREFIX = PurePosixPath("react-to-me/embeddings")
 
 
 def release_from_name(name: str) -> int | None:

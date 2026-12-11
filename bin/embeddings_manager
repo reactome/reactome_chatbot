@@ -25,10 +25,12 @@ from data_generation.reactome import generate_reactome_embeddings
 from data_generation.reactome.bundle_generator import generate_reactome_bundle
 from data_generation.uniprot import generate_uniprot_embeddings
 from data_generation.userguide import generate_userguide_embeddings
-from util.embedding_environment import EM_ARCHIVE, EmbeddingEnvironment
-
-S3_BUCKET = "download.reactome.org"
-S3_PREFIX = PurePosixPath("react-to-me/embeddings")
+from util.embedding_environment import (
+    EM_ARCHIVE,
+    S3_BUCKET,
+    S3_PREFIX,
+    EmbeddingEnvironment,
+)
 
 
 class EmbeddingSelection(NamedTuple):
@@ -183,7 +185,8 @@ def which():
         print(f"{db_name}:\t{display_path}")
 
 
-if __name__ == "__main__":
+def build_parser() -> ArgumentParser:
+    """The command line, built when asked for, so a test can read its defaults."""
     parser = ArgumentParser()
 
     # Parent parser for selecting embeddings
@@ -263,16 +266,21 @@ if __name__ == "__main__":
     )
     make_parser.add_argument(
         "--neo4j-uri",
-        default="bolt://localhost:7687",
-        help="URI for Neo4j database connection",
+        default=os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
+        help="URI for Neo4j database connection (default: $NEO4J_URI, else localhost)",
     )
+    # Read from the environment by default, under the names bundle_generator
+    # reads, so a password need not be an argument: arguments are visible to
+    # every process on the host. The release step passes them this way.
     make_parser.add_argument(
         "--neo4j-username",
-        help="Username for Neo4j database connection",
+        default=os.environ.get("NEO4J_USERNAME"),
+        help="Username for Neo4j database connection (default: $NEO4J_USERNAME)",
     )
     make_parser.add_argument(
         "--neo4j-password",
-        help="Password for Neo4j database connection",
+        default=os.environ.get("NEO4J_PASSWORD"),
+        help="Password for Neo4j database connection (default: $NEO4J_PASSWORD)",
     )
     make_parser.add_argument(
         "--force",
@@ -285,8 +293,11 @@ if __name__ == "__main__":
              "carries each protein's disease variants, so the disease_variants "
              "collection is no longer built.",
     )
+    return parser
 
-    args = parser.parse_args()
+
+if __name__ == "__main__":
+    args = build_parser().parse_args()
     func = args.func
     delattr(args, "func")
     func(**vars(args))
