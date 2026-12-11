@@ -45,24 +45,24 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 ## Phase 5: User Story 1 - The release builds the bundle (P1)
 
-- [ ] T008 [US1] `deploy/release/embeddings.sh`: `preflight` (image, disk, `absent`),
+- [x] T008 [US1] `deploy/release/embeddings.sh`: `preflight` (image, disk, `absent`),
   `build` (other releases' bundles removed, a finished bundle reused, `make` with
-  secrets passed by name), `check`, `publish`
-- [ ] T009 [US1] `tests/deploy/test_embeddings_sh.py`: a stub `docker` on `PATH`
+  secrets passed by name), `check`, `publish` (#335)
+- [x] T009 [US1] `tests/deploy/test_embeddings_sh.py`: a stub `docker` on `PATH`
   records each call; secrets never appear in arguments; the image tag is the commit's
   first 7 characters; too little disk, a published bundle and a 403 stop `preflight`;
-  a finished bundle is reused; an unfinished one is rebuilt
-- [ ] T010 [US1] `Jenkinsfile`: the contract's stages, credentials and archive
-- [ ] T011 [US1] `tests/deploy/test_jenkinsfile.py`: thin (each shell step one
+  a finished bundle is reused; an unfinished one is rebuilt (#335)
+- [x] T010 [US1] `Jenkinsfile`: the contract's stages, credentials and archive (#335)
+- [x] T011 [US1] `tests/deploy/test_jenkinsfile.py`: thin (each shell step one
   repository script), credential ids from the contract, stages in the contract's
-  order, no host, address or absolute path, no mail, no failure let through
-- [ ] T012 [US1] `deploy/rebuilding-embeddings.md`: the release step as the normal
-  path, what the server must provide, and the manual sequence kept for a one-off
+  order, no host, address or absolute path, no mail, no failure let through (#335)
+- [x] T012 [US1] `deploy/rebuilding-embeddings.md`: the release step as the normal
+  path, what the server must provide, and the manual sequence kept for a one-off (#335)
 
 ## Phase 6: User Story 4 - Dev and production move to the new bundle (P2)
 
-- [ ] T013 [US4] The switch and rollback on a server, written in
-  `deploy/rebuilding-embeddings.md` (research R10)
+- [x] T013 [US4] The switch and rollback on a server, written in
+  `deploy/rebuilding-embeddings.md` (research R10) (#335)
 - [ ] T014 [server] Dev: install release N's bundle, capture `retrieval_baseline`
   before and after, compare, restart, answer sweep; keep the old bundle for rollback
 - [ ] T015 [server] Production: the same after dev is accepted

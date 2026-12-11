@@ -4,7 +4,9 @@
 
 **Created**: 2026-12-11
 
-**Status**: Draft
+**Status**: Built in the repository (#333, #334, #335). Not yet run: the `[owner]`
+and `[server]` tasks in `tasks.md` (the OpenAI credential, the role's S3 permissions,
+the Jenkins job, the first run, the switch on dev and production) are open.
 
 **Input**: Decision, 2026-12-11: "there should be a Jenkinsfile inside the
 reactome_chatbot repo that we would run as a step in the release to do this." The
