@@ -57,6 +57,31 @@ case " $* " in
     ;;
 *" absent "*"/reactome/"*) exit "${STUB_ABSENT_REACTOME:-${STUB_ABSENT:-0}}" ;;
 *" absent "*"/userguide/"*) exit "${STUB_ABSENT_USERGUIDE:-${STUB_ABSENT:-0}}" ;;
+*" fetch-previous "*)
+    [ -n "${STUB_FETCH_FAIL-}" ] && exit 1
+    for arg in "$@"; do bundle=$arg; done
+    [ -n "${STUB_NO_PREVIOUS-}" ] && case $bundle in */"$STUB_NO_PREVIOUS"/*) exit 0 ;; esac
+    mkdir -p "$mount/previous/${bundle%Release*}Release98"
+    exit 0
+    ;;
+*"retrieval_baseline capture "*|*"retrieval_baseline compare "*)
+    out="" dir="" json="" summary="" previous=""
+    for arg in "$@"; do
+        case $previous in
+        --out) out=$arg ;;
+        --embeddings-dir) dir=$arg ;;
+        --json) json=$arg ;;
+        --summary) summary=$arg ;;
+        esac
+        previous=$arg
+    done
+    case "$dir" in */previous/*) [ -n "${STUB_CAPTURE_FAIL-}" ] && exit 1 ;; esac
+    [ -n "$out" ] && echo '{}' > "$mount/${out#/app/embeddings/}"
+    [ -n "$json" ] && echo '{}' > "$mount/${json#/app/embeddings/}"
+    [ -n "$summary" ] && echo "summary of $json" > "$mount/${summary#/app/embeddings/}"
+    case " $* " in *"retrieval_baseline compare "*) exit "${STUB_COMPARE:-0}" ;; esac
+    exit 0
+    ;;
 *" make "*)
     bundle=""
     previous=""
@@ -429,3 +454,88 @@ def test_an_accepted_drop_reaches_the_module_by_name(run: Run, action: str) -> N
     calls = "\n".join(run.calls())
     for value in ACCEPTANCE.values():
         assert value not in calls, "free text is passed by name, not as arguments"
+
+
+# --- compare (T027) -----------------------------------------------------------
+
+
+def compares(run: Run) -> list[str]:
+    return [c for c in run.calls() if "retrieval_baseline" in c]
+
+
+def test_compare_captures_both_and_compares_each_bundle(run: Run) -> None:
+    run.planned("reactome", "userguide")
+    result = run("compare", "99", **SECRETS)
+    assert result.returncode == 0, result.stderr
+    fetches = run.runs("fetch-previous")
+    assert [f.rsplit(" ", 1)[1] for f in fetches] == [BUNDLE, GUIDE_BUNDLE]
+    calls = compares(run)
+    assert len(calls) == 6
+    previous = f"/app/embeddings/previous/{MODEL}/reactome/Release98"
+    assert f"capture --embeddings-dir {previous} " in calls[0]
+    assert calls[0].endswith(
+        "--out /app/embeddings/compare-reactome-Release99-previous.json"
+    )
+    assert f"capture --embeddings-dir /app/embeddings/{BUNDLE} " in calls[1]
+    assert calls[2].endswith(
+        "compare /app/embeddings/compare-reactome-Release99-previous.json "
+        "/app/embeddings/compare-reactome-Release99-new.json "
+        "--json /app/embeddings/compare-reactome-Release99.json "
+        "--summary /app/embeddings/compare-reactome-Release99.txt "
+        "--unstable-above 0.5"
+    )
+    for call in calls:
+        assert "-e OPENAI_API_KEY " in call
+        assert SECRETS["OPENAI_API_KEY"] not in call
+    summary = (run.work / "compare-Release99.txt").read_text()
+    assert "reactome:" in summary
+    assert "userguide:" in summary
+    assert not (run.work / "previous").exists(), "the previous bundles go"
+
+
+def test_compare_notes_a_missing_previous_bundle_and_goes_on(run: Run) -> None:
+    run.planned("reactome", "userguide")
+    result = run("compare", "99", STUB_NO_PREVIOUS="userguide", **SECRETS)
+    assert result.returncode == 0, result.stderr
+    assert len(compares(run)) == 3, "the Reactome bundle is still compared"
+    summary = (run.work / "compare-Release99.txt").read_text()
+    assert "userguide: no Release98 bundle published to compare with." in summary
+
+
+def test_large_changes_exit_3_after_every_bundle(run: Run) -> None:
+    run.planned("reactome", "userguide")
+    result = run("compare", "99", STUB_COMPARE="3", UNSTABLE_ABOVE="0.25", **SECRETS)
+    assert result.returncode == 3
+    assert len(compares(run)) == 6
+    assert "--unstable-above 0.25" in compares(run)[2]
+    assert "marked unstable, not failed" in result.stderr
+
+
+@pytest.mark.parametrize("failure", ["STUB_FETCH_FAIL", "STUB_CAPTURE_FAIL"])
+def test_a_previous_bundle_that_cannot_be_used_is_unstable(
+    run: Run, failure: str
+) -> None:
+    run.planned("userguide")
+    result = run("compare", "99", **{failure: "1"}, **SECRETS)
+    assert result.returncode == 3
+    assert "not compared" in (run.work / "compare-Release99.txt").read_text()
+
+
+def test_a_failing_comparison_fails_the_stage(run: Run) -> None:
+    run.planned("reactome")
+    assert run("compare", "99", STUB_COMPARE="1", **SECRETS).returncode == 1
+
+
+def test_compare_needs_the_key(run: Run) -> None:
+    run.planned("reactome")
+    result = run("compare", "99")
+    assert result.returncode == 1
+    assert "OPENAI_API_KEY is not set" in result.stderr
+    assert run.calls() == []
+
+
+def test_compare_only_what_was_built(run: Run) -> None:
+    run.planned("userguide")
+    assert run("compare", "99", **SECRETS).returncode == 0
+    (fetch,) = run.runs("fetch-previous")
+    assert fetch.endswith(GUIDE_BUNDLE)

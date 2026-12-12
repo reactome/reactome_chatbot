@@ -18,6 +18,19 @@ vector search is a real difference in behaviour, not model noise.
   ./bin/retrieval_baseline overlap before.json      # selfquery vs plain vector
   ./bin/retrieval_baseline compare before.json after.json
 
+A User Guide bundle (`--embeddings-dir .../userguide/Release<N>`) is captured
+too: its one collection, `sections`, searched as the chatbot searches it, by
+vector only. The release step (spec 016, T027) captures the previous release's
+bundles and the new ones and compares them with
+
+  ./bin/retrieval_baseline compare before.json after.json \
+      --json comparison.json --summary summary.txt --unstable-above 0.5
+
+which writes what changed, per question, collection and retriever, and exits 3
+when more than that share of the results changed (0 otherwise), so the step can
+mark the run unstable rather than fail it. Captures that cannot be compared
+(other layouts or depths) are said so in the JSON, and exit 0.
+
 Requires an installed reactome embeddings bundle and OPENAI_API_KEY.
 """
 
@@ -67,6 +80,12 @@ from util.bundle_manifest import CollectionLayout
 from util.embedding_environment import EmbeddingEnvironment
 
 DEFAULT_QUESTIONS = Path(__file__).parent.parent / "tests" / "golden" / "questions.txt"
+#: The User Guide's own questions: how-to questions about the website.
+USERGUIDE_QUESTIONS = DEFAULT_QUESTIONS.with_name("userguide_questions.txt")
+#: The User Guide bundle's one collection, as `retrievers.userguide` opens it.
+USERGUIDE_COLLECTION = "sections"
+#: The exit status of `compare --unstable-above` when more results changed.
+UNSTABLE = 3
 # The chatbot's search depth, so a capture measures what it searches.
 DEFAULT_K = RESULTS_PER_RETRIEVER
 
@@ -86,7 +105,33 @@ def doc_id(doc: Document) -> str:
     identity, and it survives a rebuild too.
     """
     identity = doc.metadata.get("st_id") or doc.metadata.get("url")
-    return str(identity) if identity else f"row:{doc.metadata.get('row', '?')}"
+    if identity:
+        return str(identity)
+    # A User Guide section: its address on the site, and which part of it.
+    source = str(doc.metadata.get("source") or "")
+    if source.startswith(("https://", "http://")):
+        chunk = str(doc.metadata.get("chunk_index") or "0")
+        return source if chunk == "0" else f"{source} [{chunk}]"
+    return f"row:{doc.metadata.get('row', '?')}"
+
+
+def is_userguide_bundle(embeddings_dir: Path) -> bool:
+    """A User Guide bundle: one `sections` store and no CSVs."""
+    return (embeddings_dir / USERGUIDE_COLLECTION).is_dir() and not (
+        embeddings_dir / "csv_files"
+    ).exists()
+
+
+def build_userguide_retrievers(
+    embeddings_dir: Path, k: int
+) -> dict[str, BaseRetriever]:
+    """The User Guide's one retriever: vector search over its sections."""
+    vectordb = Chroma(
+        persist_directory=str(embeddings_dir / USERGUIDE_COLLECTION),
+        embedding_function=get_embedding("openai", "text-embedding-3-large"),
+        client_settings=chroma_settings(),
+    )
+    return {"vector": vectordb.as_retriever(search_kwargs={"k": k})}
 
 
 def wants_selfquery(collection: str, layout: CollectionLayout | None) -> bool:
@@ -171,8 +216,15 @@ def capture(args: argparse.Namespace) -> None:
             "Run ./bin/embeddings_manager install <embedding-id>, or pass "
             "--embeddings-dir."
         )
-    questions = read_questions(args.questions)
-    layouts = collection_layouts(embeddings_dir)
+    userguide = is_userguide_bundle(embeddings_dir)
+    questions = read_questions(
+        args.questions or (USERGUIDE_QUESTIONS if userguide else DEFAULT_QUESTIONS)
+    )
+    layouts: dict[str, CollectionLayout | None] = (
+        {USERGUIDE_COLLECTION: None}
+        if userguide
+        else collection_layouts(embeddings_dir)
+    )
     # A manifest's own order; an older bundle's sorted, as before.
     collections = (
         list(layouts)
@@ -207,12 +259,16 @@ def capture(args: argparse.Namespace) -> None:
     result: Capture = {q: {} for q in questions}
     for collection in collections:
         print(f"  {collection}: building retrievers...", file=sys.stderr)
-        retrievers = build_retrievers(
-            embeddings_dir,
-            collection,
-            args.k,
-            llm=selfquery_llm,
-            layout=layouts[collection],
+        retrievers = (
+            build_userguide_retrievers(embeddings_dir, args.k)
+            if userguide
+            else build_retrievers(
+                embeddings_dir,
+                collection,
+                args.k,
+                llm=selfquery_llm,
+                layout=layouts[collection],
+            )
         )
         for i, question in enumerate(questions, start=1):
             print(f"    [{i}/{len(questions)}] {question[:60]}", file=sys.stderr)
@@ -229,7 +285,7 @@ def capture(args: argparse.Namespace) -> None:
     payload: dict[str, Any] = {
         "bundle": str(embeddings_dir),
         "k": args.k,
-        "layout": layout_name(layouts),
+        "layout": "userguide" if userguide else layout_name(layouts),
         "collections": collections,
         "results": result,
     }
@@ -317,32 +373,44 @@ def overlap(args: argparse.Namespace) -> None:
     )
 
 
-def compare(args: argparse.Namespace) -> None:
-    before_payload = json.loads(args.before.read_text())
-    after_payload = json.loads(args.after.read_text())
+def compare_captures(
+    before_payload: dict[str, Any], after_payload: dict[str, Any]
+) -> dict[str, Any]:
+    """What changed between two captures, per question, collection and retriever.
+
+    `comparable` is False, with a `reason`, for captures of different layouts
+    or depths, whose every list would differ for that reason alone.
+    """
     # Captures from before layouts were recorded are old layout.
     layouts = (before_payload.get("layout", "old"), after_payload.get("layout", "old"))
     if layouts[0] != layouts[1]:
-        raise SystemExit(
-            f"These captures come from different bundle layouts ({layouts[0]} and "
-            f"{layouts[1]}), so their collections hold different records. Compare "
-            "answers with bin/answer-sweep instead."
-        )
+        return {
+            "comparable": False,
+            "reason": (
+                f"These captures come from different bundle layouts ({layouts[0]} "
+                f"and {layouts[1]}), so their collections hold different records. "
+                "Compare answers with bin/answer-sweep instead."
+            ),
+        }
     depths = (before_payload["k"], after_payload["k"])
     if depths[0] != depths[1]:
-        raise SystemExit(
-            f"These captures searched to different depths ({depths[0]} and "
-            f"{depths[1]}), so every list would differ. Capture again with "
-            f"--k {depths[0]}."
-        )
+        return {
+            "comparable": False,
+            "reason": (
+                f"These captures searched to different depths ({depths[0]} and "
+                f"{depths[1]}), so every list would differ. Capture again with "
+                f"--k {depths[0]}."
+            ),
+        }
     before: Capture = before_payload["results"]
     after: Capture = after_payload["results"]
 
-    changed = 0
+    changes: list[dict[str, Any]] = []
+    missing: list[str] = []
     total = 0
     for question, collections in before.items():
         if question not in after:
-            print(f"! question missing from the newer capture: {question}")
+            missing.append(question)
             continue
         for collection, retrievers in collections.items():
             for name, ids in retrievers.items():
@@ -352,18 +420,89 @@ def compare(args: argparse.Namespace) -> None:
                 total += 1
                 if new_ids == ids:
                     continue
-                changed += 1
                 same_set = set(new_ids) == set(ids)
-                kind = "REORDERED" if same_set else "DIFFERENT DOCS"
-                print(f"\n{kind}  [{collection}/{name}]  {question}")
-                print(f"    before: {ids}")
-                print(f"    after:  {new_ids}")
-                if not same_set:
-                    print(f"    dropped: {sorted(set(ids) - set(new_ids))}")
-                    print(f"    added:   {sorted(set(new_ids) - set(ids))}")
+                changes.append(
+                    {
+                        "question": question,
+                        "collection": collection,
+                        "retriever": name,
+                        "kind": "reordered" if same_set else "different documents",
+                        "before": ids,
+                        "after": new_ids,
+                        "lost": sorted(set(ids) - set(new_ids)),
+                        "gained": sorted(set(new_ids) - set(ids)),
+                    }
+                )
+    return {
+        "comparable": True,
+        "before": before_payload.get("bundle"),
+        "after": after_payload.get("bundle"),
+        "total": total,
+        "changed": len(changes),
+        "share_changed": len(changes) / total if total else 0.0,
+        "questions_missing": missing,
+        "changes": changes,
+    }
 
-    print(f"\n{changed}/{total} retriever results changed.")
-    if changed:
+
+def summary_lines(comparison: dict[str, Any]) -> list[str]:
+    """A few lines for a person to read on the run's page."""
+    if not comparison["comparable"]:
+        return [f"Not compared: {comparison['reason']}"]
+    lines = [
+        f"{comparison['before']} -> {comparison['after']}: "
+        f"{comparison['changed']}/{comparison['total']} retriever results changed "
+        f"({comparison['share_changed']:.0%})."
+    ]
+    per: dict[tuple[str, str], list[int]] = {}
+    for change in comparison["changes"]:
+        counts = per.setdefault((change["collection"], change["retriever"]), [0, 0])
+        counts[0 if change["kind"] == "reordered" else 1] += 1
+    for (collection, retriever), (reordered, different) in sorted(per.items()):
+        lines.append(
+            f"  {collection}/{retriever}: {different} with different documents, "
+            f"{reordered} reordered"
+        )
+    for question in comparison["questions_missing"]:
+        lines.append(f"  question missing from the newer capture: {question}")
+    return lines
+
+
+def compare(args: argparse.Namespace) -> None:
+    comparison = compare_captures(
+        json.loads(args.before.read_text()), json.loads(args.after.read_text())
+    )
+    step = args.json is not None or args.summary is not None
+    if not comparison["comparable"] and not step:
+        raise SystemExit(comparison["reason"])
+    if args.json is not None:
+        args.json.write_text(json.dumps(comparison, indent=2) + "\n")
+    if args.summary is not None:
+        args.summary.write_text("\n".join(summary_lines(comparison)) + "\n")
+    if not comparison["comparable"]:
+        print(comparison["reason"])
+        return
+
+    for question in comparison["questions_missing"]:
+        print(f"! question missing from the newer capture: {question}")
+    for change in comparison["changes"]:
+        kind = "REORDERED" if change["kind"] == "reordered" else "DIFFERENT DOCS"
+        print(
+            f"\n{kind}  [{change['collection']}/{change['retriever']}]  "
+            f"{change['question']}"
+        )
+        print(f"    before: {change['before']}")
+        print(f"    after:  {change['after']}")
+        if change["kind"] != "reordered":
+            print(f"    dropped: {change['lost']}")
+            print(f"    added:   {change['gained']}")
+
+    print(f"\n{comparison['changed']}/{comparison['total']} retriever results changed.")
+    if args.unstable_above is not None:
+        if comparison["share_changed"] > args.unstable_above:
+            sys.exit(UNSTABLE)
+        return
+    if comparison["changed"]:
         sys.exit(1)
 
 
@@ -382,7 +521,13 @@ def main() -> None:
 
     p_capture = sub.add_parser("capture", help="Record retriever output to JSON")
     p_capture.add_argument("--out", type=Path, required=True)
-    p_capture.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    p_capture.add_argument(
+        "--questions",
+        type=Path,
+        default=None,
+        help="default: tests/golden/questions.txt, or userguide_questions.txt "
+        "for a User Guide bundle",
+    )
     p_capture.add_argument("--k", type=int, default=DEFAULT_K)
     p_capture.add_argument(
         "--embeddings-dir",
@@ -405,6 +550,13 @@ def main() -> None:
     p_compare = sub.add_parser("compare", help="Diff two captures")
     p_compare.add_argument("before", type=Path)
     p_compare.add_argument("after", type=Path)
+    p_compare.add_argument("--json", type=Path, help="write the comparison as JSON")
+    p_compare.add_argument("--summary", type=Path, help="write a short summary")
+    p_compare.add_argument(
+        "--unstable-above",
+        type=float,
+        help="exit 3 when more than this share of the results changed, else 0",
+    )
     p_compare.set_defaults(func=compare)
 
     args = parser.parse_args()

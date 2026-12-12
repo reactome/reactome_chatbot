@@ -9,8 +9,10 @@ server, so this reads the file's structure:
 - the credential ids and parameters are the contract's, every parameter a string
   empty by default, and the stages run in the contract's order;
 - no host, address, account or absolute path is written in it, and no mail is sent;
-- nothing lets a failing step pass;
-- what is archived is the report and the manifest, never the bundle.
+- nothing lets a failing step pass, but for one exact block in the Compare stage:
+  the comparison's exit 3 marks the run unstable, any other failure fails it;
+- what is archived is the reports, the comparison and the manifests, never the
+  bundles.
 
 The rules are checked against the real file, and each against a broken copy, so a
 rule that cannot fail is noticed.
@@ -26,8 +28,23 @@ JENKINSFILE = ROOT / "Jenkinsfile"
 CONTRACT = ROOT / "specs/016-embeddings-release-step/contracts/jenkins-job.md"
 
 STEP = re.compile(
-    r"""^'deploy/release/embeddings\.sh (preflight|build|check|publish) "\$RELEASE"'$"""
+    r"""^'deploy/release/embeddings\.sh (preflight|build|check|compare|publish) """
+    r""""\$RELEASE"'$"""
 )
+
+#: The Compare stage's one piece of logic (research R12): exit 3 marks the run
+#: unstable, any other failure fails it. Matched whole, then read as the plain
+#: step it wraps, so every other rule still applies to it.
+COMPARE_SCRIPT = re.compile(
+    r"script\s*\{\s*"
+    r"def status = sh\(script: 'deploy/release/embeddings\.sh compare \"\$RELEASE\"', "
+    r"returnStatus: true\)\s*"
+    r"if \(status == 3\) \{\s*unstable\('[^'\n]*'\)\s*"
+    r"\} else if \(status != 0\) \{\s*"
+    r'error\("deploy/release/embeddings\.sh compare exited \$\{status\}\."\)\s*'
+    r"\}\s*\}"
+)
+COMPARE_STEP = """sh 'deploy/release/embeddings.sh compare "$RELEASE"'"""
 #: The shared library's calls and who started the run: the only Groovy a stage
 #: may hold.
 LIBRARY_CALLS = (
@@ -87,6 +104,11 @@ def problems(text: str, contract: str) -> list[str]:
     """What is wrong with a Jenkinsfile, in words; none when it is right."""
     out: list[str] = []
     code = code_of(text)
+    compare_stage = dict(stages(code)).get("Compare", "")
+    if COMPARE_SCRIPT.search(compare_stage):
+        code = code.replace(
+            compare_stage, COMPARE_SCRIPT.sub(COMPARE_STEP, compare_stage, count=1), 1
+        )
 
     # Parameters: the contract's, each a string, empty unless a person sets it.
     found_parameters = parameters_of(code)
@@ -182,7 +204,9 @@ def problems(text: str, contract: str) -> list[str]:
 
     # The archive: the report and the manifest, never the bundle's bulk.
     archived = re.findall(r"archiveArtifacts\s+artifacts:\s*'([^']*)'", code)
-    if archived != ["embeddings-run/*.json, embeddings-run/**/manifest.json"]:
+    if archived != [
+        "embeddings-run/*.json, embeddings-run/*.txt, embeddings-run/**/manifest.json"
+    ]:
         out.append(f"archives {archived}, not the report and the manifest")
     return out
 
@@ -217,19 +241,20 @@ def test_the_contract_is_read(contract: str) -> None:
         "Preflight",
         "Build",
         "Check",
+        "Compare",
         "Publish",
     ]
 
 
 def test_each_action_of_the_script_runs(jenkinsfile: str) -> None:
-    actions = re.findall(r"embeddings\.sh (\w+) ", code_of(jenkinsfile))
-    assert actions == ["preflight", "build", "check", "publish"]
+    actions = re.findall(r"embeddings\.sh (\w+) \"\$RELEASE\"", code_of(jenkinsfile))
+    assert actions == ["preflight", "build", "check", "compare", "publish"]
 
 
 def test_the_secrets_are_only_where_they_are_used(jenkinsfile: str) -> None:
     code = code_of(jenkinsfile)
     for name, body in stages(code):
-        assert ("credentialsId" in body) == (name == "Build"), name
+        assert ("credentialsId" in body) == (name in ("Build", "Compare")), name
 
 
 #: (what, text replaced, its replacement, words the rule's problem contains)
@@ -277,13 +302,6 @@ BROKEN = [
         "disableConcurrentBuilds()",
         "disableConcurrentBuilds()\n    environment { CHATBOT_ENV_FILE = 'chatbot.env' }",
         "a .env file named",
-    ),
-    (
-        "the OpenAI credential dropped",
-        ",\n          string(credentialsId: 'openai-embeddings-api-key', "
-        "variable: 'OPENAI_API_KEY')",
-        "",
-        "openai-embeddings-api-key is in the contract and not used",
     ),
     ("stages renamed", "stage('Check') {", "stage('Checks') {", "stages"),
     (
@@ -350,6 +368,24 @@ BROKEN = [
         "an absolute path",
     ),
     (
+        "every comparison failure unstable",
+        "if (status == 3) {",
+        "if (status != 0) {",
+        "a failure let through",
+    ),
+    (
+        "a comparison failure let through",
+        "} else if (status != 0) {",
+        "} else if (status == 99) {",
+        "a failure let through",
+    ),
+    (
+        "unstable elsewhere",
+        "sh 'deploy/release/embeddings.sh check \"$RELEASE\"'",
+        "unstable('x')",
+        "a failure let through",
+    ),
+    (
         "the bundle archived",
         "embeddings-run/**/manifest.json",
         "embeddings-run/**",
@@ -367,3 +403,15 @@ def test_each_rule_catches_a_broken_copy(
     assert old in jenkinsfile, f"the mutation for {what} no longer applies"
     found = problems(jenkinsfile.replace(old, new, 1), contract)
     assert any(expected in problem for problem in found), (what, found)
+
+
+def test_a_contract_credential_the_file_does_not_use_is_caught(
+    jenkinsfile: str, contract: str
+) -> None:
+    dropped = jenkinsfile.replace(
+        "'openai-embeddings-api-key'", "'neo4jUsernamePassword'"
+    )
+    assert any(
+        "openai-embeddings-api-key is in the contract and not used" in problem
+        for problem in problems(dropped, contract)
+    )

@@ -59,6 +59,10 @@ COPY --chown=appuser --chmod=700 src/ /app/src/
 COPY --chown=appuser --chmod=400 chainlit.md /app/
 COPY --chown=appuser --chmod=400 config_default.yml /app/
 COPY --chown=appuser --chmod=400 LICENSE /app/
+# The retrieval baseline's fixed questions, for the release step's comparison
+# (spec 016, T027), which runs bin/retrieval_baseline in this image. 500, as
+# for bin/: the directory must be entered.
+COPY --chown=appuser --chmod=500 tests/golden/ /app/tests/golden/
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONPATH="/app/src"

@@ -91,7 +91,10 @@ cannot tell "not published" from "not allowed" — so it stops (R6).
 **Decision**: two guards. Before building, a `HEAD` on the bundle's key with the
 role: 200 stops the run (already published), 404 lets it continue, and anything else
 stops it ("cannot tell"). At the upload, a conditional write (`If-None-Match: *`),
-so S3 itself refuses if an object appeared meanwhile.
+so S3 itself refuses if an object appeared meanwhile. Measured on 12 December 2026 with the
+release server's role, whose `s3:ListBucket` is limited by an `s3:prefix` condition
+to the embeddings prefix: a `HEAD` of a missing key inside the prefix answers 404,
+so the first guard works as designed (outside the prefix it answers 403).
 
 **Why**: the first guard saves the embedding cost of a run that could never publish;
 the second is the only one that is atomic. There is no force option: replacing a
@@ -214,6 +217,16 @@ it. The previous bundles are deleted after the comparison.
 
 **Why**: the user wants answer quality known before the website release begins, not
 found on dev after the switch.
+
+**As built (T027)**: `release_bundle fetch-previous` unpacks the previous bundle
+anonymously by ranged reads, with no archive on disk. `retrieval_baseline capture`
+reads a User Guide bundle as the chatbot does (vector search over `sections`, its own
+question set `tests/golden/userguide_questions.txt`, now in the image), and `compare
+--json --summary --unstable-above` writes the comparison and exits 3 over the
+threshold (`UNSTABLE_ABOVE`, 0.5 by default). A previous bundle that cannot be
+fetched or searched is reported and also marks the run unstable: the comparison is
+the previous bundle's business, never a reason to hold back the new ones. Only a new
+bundle that cannot be searched, or an error in the script, fails the stage.
 
 ## R13. Accepting a drop (2026-12-12)
 

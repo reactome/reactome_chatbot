@@ -74,7 +74,9 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   the release Jenkins, holding the OpenAI key only (not the chatbot's `.env`)
 - [ ] T018 [owner] Confirm the release server's role allows, on the embeddings
   prefix, `s3:PutObject` and `s3:GetObject`, and `s3:ListBucket` for that prefix
-  (research R5); without `ListBucket` the preflight stops on a 403
+  (research R5); without `ListBucket` the preflight stops on a 403. A `ListBucket`
+  limited by an `s3:prefix` condition to the embeddings prefix is enough: measured
+  12 Dec, a missing key inside the prefix then reads 404 (research R6)
 - [ ] T019 [owner] Create the pipeline job in the release's folder, loading
   `Jenkinsfile` from main, after the graph database step
 - [ ] T020 [server] Confirm the release server has the free disk of research R9
@@ -110,11 +112,11 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   (default: the website's main, resolved once and recorded) in a container; build,
   check and publish both bundles, each only if not yet published; the disk check
   counts both (FR-017); `Jenkinsfile` parameter `WEBSITE_COMMIT`; tests (#341)
-- [ ] T027 [US6] The comparison: `embeddings.sh compare` fetches the previous
+- [x] T027 [US6] The comparison: `embeddings.sh compare` fetches the previous
   bundles anonymously, runs `bin/retrieval_baseline capture` for previous and new and
   `compare`, writes the summary; a `Compare` stage between `Check` and `Publish` that
   marks the run unstable over the threshold; archived; tests with stubbed retrievers
-  and S3 (research R12)
+  and S3 (research R12) (#342)
 - [ ] T028 FR-016: a test in `tests/deploy/` refusing `python`, `pip`, `aws`, `node`,
   `java` or `R` called on the host by `Jenkinsfile` or `deploy/release/embeddings.sh`,
   seen failing on a planted call

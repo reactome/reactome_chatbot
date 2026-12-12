@@ -72,6 +72,27 @@ pipeline {
       }
     }
 
+    // What the retrievers return from the new bundles against the previous
+    // release's (research R12). For a person to read, not a gate: exit 3, large
+    // changes or a previous bundle that could not be compared, marks the run
+    // unstable and the bundles are still published; any other failure fails it.
+    stage('Compare') {
+      steps {
+        withCredentials([
+          string(credentialsId: 'openai-embeddings-api-key', variable: 'OPENAI_API_KEY')
+        ]) {
+          script {
+            def status = sh(script: 'deploy/release/embeddings.sh compare "$RELEASE"', returnStatus: true)
+            if (status == 3) {
+              unstable('The retrieval comparison changed more than its threshold: read compare-Release*.txt.')
+            } else if (status != 0) {
+              error("deploy/release/embeddings.sh compare exited ${status}.")
+            }
+          }
+        }
+      }
+    }
+
     // Checks again itself, then writes only if nothing is at the key.
     stage('Publish') {
       steps {
@@ -82,7 +103,7 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'embeddings-run/*.json, embeddings-run/**/manifest.json', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'embeddings-run/*.json, embeddings-run/*.txt, embeddings-run/**/manifest.json', allowEmptyArchive: true
     }
   }
 }

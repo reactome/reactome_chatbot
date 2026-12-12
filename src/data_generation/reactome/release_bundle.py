@@ -5,6 +5,13 @@ Run in the chatbot's image by `deploy/release/embeddings.sh` (spec 016):
     python -m data_generation.reactome.release_bundle absent  <embedding-id>
     python -m data_generation.reactome.release_bundle check   <embedding-id> --report R
     python -m data_generation.reactome.release_bundle publish <embedding-id> --report R
+    python -m data_generation.reactome.release_bundle fetch-previous <embedding-id>
+
+`fetch-previous` unpacks the previous release's published bundle of the same
+kind into `previous/<model>/<kind>/Release<N-1>` under the embeddings archive,
+read anonymously and in ranges straight from S3 (no archive on disk), for the
+step's retrieval comparison (research R12). No previous bundle is not an error:
+it says so, and writes nothing.
 
 `check` and `publish` take a drop a person has accepted (research R13):
 `--accept-drop` names the collections, comma-separated, or `all`, and
@@ -633,6 +640,46 @@ def publish(
     return True
 
 
+# --- the previous release, for the comparison --------------------------------
+
+#: Where `fetch-previous` unpacks, under the embeddings archive.
+PREVIOUS = "previous"
+
+#: The size of each ranged read while unpacking a previous bundle.
+FETCH_CHUNK = 8 * 1024**2
+
+
+def previous_bundle_directory(bundle: Bundle, archive: Path) -> Path:
+    return (
+        archive / PREVIOUS / bundle.model / bundle.kind / f"Release{bundle.release - 1}"
+    )
+
+
+def fetch_previous(
+    bundle: Bundle, anonymous: S3Client, bucket: str, archive: Path
+) -> Path | None:
+    """The previous release's bundle, unpacked; None, said, when there is none."""
+    key = bundle.previous_key()
+    target = previous_bundle_directory(bundle, archive)
+    previous = f"{bundle.model}/{bundle.kind}/Release{bundle.release - 1}"
+    try:
+        source = RangedObject(anonymous, bucket, key)
+    except ClientError as error:
+        print(
+            f"No {previous} bundle could be read anonymously (S3 answered "
+            f"{_status(error)}): nothing to compare with."
+        )
+        return None
+    with ZipFile(io.BufferedReader(source, buffer_size=FETCH_CHUNK)) as zipf:
+        for name in zipf.namelist():
+            path = (target / name).resolve()
+            if not path.is_relative_to(target.resolve()):
+                raise ValueError(f"{key} holds {name!r}, outside the bundle.")
+        zipf.extractall(target)
+    print(f"Unpacked {previous} into {target}.")
+    return target
+
+
 # --- the command line ------------------------------------------------------
 
 
@@ -659,7 +706,9 @@ def main(
     clients: Callable[[], tuple[S3Client, S3Client]] = _clients,
 ) -> int:
     parser = argparse.ArgumentParser(prog="release_bundle")
-    parser.add_argument("command", choices=("absent", "check", "publish"))
+    parser.add_argument(
+        "command", choices=("absent", "check", "publish", "fetch-previous")
+    )
     parser.add_argument("embedding_id")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--accept-drop", default=os.environ.get("ACCEPT_DROP", ""))
@@ -690,6 +739,9 @@ def main(
 
     if args.command == "absent":
         return absent(bundle, signed, S3_BUCKET)
+    if args.command == "fetch-previous":
+        fetch_previous(bundle, anonymous, S3_BUCKET, EM_ARCHIVE)
+        return 0
 
     report = check(bundle, anonymous, S3_BUCKET, accepted)
     with _written(report, args.report):
