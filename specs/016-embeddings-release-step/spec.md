@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-11
 
-**Status**: Built in the repository (#333, #334, #335). Not yet run: the `[owner]`
+**Status**: Built in the repository (#333, #334, #335; the amendment in #337 to #344). Not yet run: the `[owner]`
 and `[server]` tasks in `tasks.md` (the OpenAI credential, the role's S3 permissions,
 the Jenkins job, the first run, the switch on dev and production) are open.
 Amended 2026-12-12 (Stories 5 and 6, FR-012 to FR-017): the step also builds the User
