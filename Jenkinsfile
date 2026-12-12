@@ -7,8 +7,11 @@
 // Thin, by rule: this file holds the stages and their order, credentials by id
 // and what is archived. Every check and every request is
 // deploy/release/embeddings.sh, which a stage only runs; it sends no mail, and
-// names no host, address, account, role or path. S3 is written with the release
-// server's own role, so no AWS credential is named here.
+// names no host, address, account, role or path. Its parameters are a person's
+// acceptance of a checked drop, which the script reads by name. S3 is written
+// with the release server's own role, so no AWS credential is named here. The
+// OpenAI key is read by the script from the server's chatbot .env file, whose
+// path Jenkins sets on the job or its folder as CHATBOT_ENV_FILE: never here.
 // tests/deploy/test_jenkinsfile.py holds the file to this.
 
 import org.reactome.release.jenkins.utilities.Utilities
@@ -25,12 +28,20 @@ pipeline {
     disableConcurrentBuilds()
   }
 
+  // Empty unless a person sets them. Read by deploy/release/embeddings.sh from
+  // the environment, by name (research R13): they last one run, never stored.
+  parameters {
+    string(name: 'ACCEPT_DROP', defaultValue: '', description: 'Collections whose drop against the previous release a person has looked at and accepts, comma-separated, or all. Empty: a drop fails the check.')
+    string(name: 'ACCEPT_DROP_REASON', defaultValue: '', description: 'Why the drop is right. Required with ACCEPT_DROP; recorded in the check report with who started the run.')
+  }
+
   stages {
     stage('Check graph step') {
       steps {
         script {
           utils.checkUpstreamBuildsSucceeded('GenerateGraphDatabase')
           env.RELEASE = utils.getReleaseVersion()
+          env.STARTED_BY = currentBuild.getBuildCauses()*.shortDescription.join('; ')
         }
       }
     }
@@ -46,8 +57,7 @@ pipeline {
     stage('Build') {
       steps {
         withCredentials([
-          usernamePassword(credentialsId: 'neo4jUsernamePassword', usernameVariable: 'NEO4J_USERNAME', passwordVariable: 'NEO4J_PASSWORD'),
-          string(credentialsId: 'openai-embeddings-api-key', variable: 'OPENAI_API_KEY')
+          usernamePassword(credentialsId: 'neo4jUsernamePassword', usernameVariable: 'NEO4J_USERNAME', passwordVariable: 'NEO4J_PASSWORD')
         ]) {
           sh 'deploy/release/embeddings.sh build "$RELEASE"'
         }

@@ -298,6 +298,82 @@ def test_a_previous_bundle_without_a_manifest_is_noted(tmp_path: Path) -> None:
     assert any("has no manifest" in note for note in report.notes)
 
 
+# --- a drop a person accepted (research R13) -----------------------------------
+
+
+def dropped(tmp_path: Path) -> tuple[rb.Bundle, StubS3]:
+    """A bundle whose reactions fell from 100 to ROWS since the previous release."""
+    bundle = build(tmp_path)
+    previous = {"pathways": ROWS, "reactions": 100, "entities": ROWS}
+    return bundle, StubS3({bundle.previous_key(): previous_archive(previous)})
+
+
+def accepting(collections: str, reason: str = "fewer orphan reactions") -> Any:
+    return rb.accepted_drop(
+        collections, reason, "release-runner", (c.name for c in COLLECTIONS)
+    )
+
+
+def test_an_accepted_drop_passes_and_is_recorded(tmp_path: Path) -> None:
+    bundle, anonymous = dropped(tmp_path)
+    report = rb.check(bundle, anonymous, S3_BUCKET, accepting("reactions"))
+    assert report.problems == []
+    assert report.collections["reactions"]["accepted"] is True
+    assert report.collections["reactions"]["previous"] == 100
+    assert report.collections["reactions"]["store"] == ROWS
+    (note,) = (n for n in report.notes if "accepted by" in n)
+    assert "release-runner" in note
+    assert "fewer orphan reactions" in note
+    assert "previous release's 100" in note
+    recorded = json.loads(report.as_json())["accepted_drop"]
+    assert recorded == {
+        "collections": ["reactions"],
+        "reason": "fewer orphan reactions",
+        "started_by": "release-runner",
+    }
+
+
+def test_an_acceptance_covers_only_the_collections_it_names(tmp_path: Path) -> None:
+    bundle, anonymous = dropped(tmp_path)
+    report = rb.check(bundle, anonymous, S3_BUCKET, accepting("pathways"))
+    assert report.problems == [
+        f"The reactions collection has {ROWS} documents, fewer than 95% of the "
+        "previous release's 100."
+    ]
+    assert "accepted" not in report.collections["reactions"]
+
+
+def test_all_accepts_every_collection() -> None:
+    accepted = accepting("all")
+    assert accepted is not None
+    assert accepted.collections == {c.name for c in COLLECTIONS}
+
+
+def test_no_acceptance_is_none() -> None:
+    assert accepting("", reason="") is None
+
+
+@pytest.mark.parametrize(
+    ("collections", "reason", "words"),
+    [
+        ("reactions", "", "needs a reason"),
+        ("reactions", "   ", "needs a reason"),
+        ("", "a reason and nothing accepted", "no collection"),
+        ("reactions,proteins", "why", "names proteins, not a collection"),
+        ("all,reactions", "why", "names all, not a collection"),
+    ],
+)
+def test_a_bad_acceptance_is_refused(collections: str, reason: str, words: str) -> None:
+    with pytest.raises(ValueError, match=words):
+        accepting(collections, reason)
+
+
+def test_without_a_starter_the_report_says_unknown() -> None:
+    accepted = rb.accepted_drop("reactions", "why", " ", ["reactions"])
+    assert accepted is not None
+    assert accepted.started_by == "unknown"
+
+
 # --- absent -------------------------------------------------------------------
 
 
@@ -396,6 +472,45 @@ def test_publish_refuses_an_archive_one_upload_cannot_carry(
     assert status == 1
     assert signed.puts == []
     assert any("more than one upload carries" in p for p in report["problems"])
+
+
+def test_main_takes_the_acceptance_from_the_environment(
+    archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the release step passes it: by name, ACCEPT_DROP and its reason."""
+    bundle = build(archive)
+    previous = {"pathways": ROWS, "reactions": 100, "entities": ROWS}
+    objects = {bundle.previous_key(): previous_archive(previous)}
+    status, _, report = run_main("check", archive, dict(objects))
+    assert status == 1, "the drop fails without an acceptance"
+    monkeypatch.setenv("ACCEPT_DROP", "reactions")
+    monkeypatch.setenv("ACCEPT_DROP_REASON", "checked by hand")
+    monkeypatch.setenv("STARTED_BY", "Started by user release-runner")
+    status, signed, report = run_main("publish", archive, objects)
+    assert status == 0, report
+    assert signed.puts == [(bundle.key, "*")]
+    assert report["accepted_drop"] == {
+        "collections": ["reactions"],
+        "reason": "checked by hand",
+        "started_by": "Started by user release-runner",
+    }
+
+
+@pytest.mark.parametrize("command", ["absent", "check", "publish"])
+def test_main_refuses_an_acceptance_without_a_reason_before_anything(
+    archive: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    monkeypatch.setenv("ACCEPT_DROP", "reactions")
+    monkeypatch.delenv("ACCEPT_DROP_REASON", raising=False)
+    called: list[str] = []
+
+    def clients() -> tuple[StubS3, StubS3]:
+        called.append("clients")
+        return StubS3({}), StubS3({})
+
+    status = rb.main([command, f"{MODEL}/reactome/Release99"], clients=clients)
+    assert status == 2
+    assert called == [], "S3 is not asked"
 
 
 def test_check_alone_uploads_nothing(archive: Path) -> None:

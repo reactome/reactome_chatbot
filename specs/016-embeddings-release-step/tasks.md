@@ -70,8 +70,10 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 ## Phase 7: Owner and server set-up
 
-- [ ] T017 [owner] Create the `openai-embeddings-api-key` secret-text credential in
-  the release Jenkins
+- [ ] T017 [owner] Set `CHATBOT_ENV_FILE` on the job or its folder in the release
+  Jenkins to the release server's chatbot `.env` file, readable by the Jenkins user
+  and holding an `OPENAI_API_KEY` line (amended 2026-12-12: no Jenkins credential
+  for the key; read by `embeddings.sh` since T023)
 - [ ] T018 [owner] Confirm the release server's role allows, on the embeddings
   prefix, `s3:PutObject` and `s3:GetObject`, and `s3:ListBucket` for that prefix
   (research R5); without `ListBucket` the preflight stops on a 403
@@ -86,12 +88,18 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 ## Phase 8: Amendment of 2026-12-12 (Stories 5 and 6, FR-012 to FR-017)
 
 - [x] T022 The amended spec, research R11–R13 and these tasks (#336)
-- [ ] T023 [US2] Accepting a drop: `release_bundle check` and `publish` take the
+- [x] T023 [US2] Accepting a drop: `release_bundle check` and `publish` take the
   accepted collections and a reason (research R13); the report records the counts,
   the reason and the run's starter; no reason, or a collection not in the bundle, is
   refused; `Jenkinsfile` parameters `ACCEPT_DROP` and `ACCEPT_DROP_REASON` passed to
   `deploy/release/embeddings.sh` by name; tests in `tests/data_generation/test_release_bundle.py`
-  and `tests/deploy/`
+  and `tests/deploy/` (#337)
+- [x] T031 The OpenAI key from the release server's chatbot `.env` (owner's decision,
+  2026-12-12; FR-004, research R4): `embeddings.sh` reads only its `OPENAI_API_KEY`
+  line from `$CHATBOT_ENV_FILE`, refused at the preflight when unset, missing,
+  unreadable or without the line; the `openai-embeddings-api-key` credential removed
+  from `Jenkinsfile` and the contract; tests with a fixture `.env` holding other
+  secrets (#337)
 - [ ] T024 [US5] `src/data_generation/userguide/mdx_loader.py`: front matter title,
   sections at second-level headings, each with the page title, heading and site
   address; components reduced to text, images to alt text (research R11); tests from

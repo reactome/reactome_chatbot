@@ -61,9 +61,16 @@ nothing in it is secret (the manifest, CSVs and stores are what is published).
 **Decision**: the graph is the release server's own Neo4j, reached as
 `bolt://localhost:7687` from a container on the host's network (`--net=host`), with
 the credential the other release steps use for it, `neo4jUsernamePassword`. The
-OpenAI key is a new secret-text credential, `openai-embeddings-api-key` (an [owner]
-task to create). Both reach the container as environment variables, never as
-arguments: `embeddings_manager make` gains environment defaults for its Neo4j user
+OpenAI key is the `OPENAI_API_KEY` line of the release server's existing chatbot
+`.env` file (amended 2026-12-12 by the owner, replacing a new secret-text
+credential): Jenkins sets the file's path on the job or its folder as
+`CHATBOT_ENV_FILE`, never written in this repository, and
+`deploy/release/embeddings.sh` reads that one line with the shell's builtins (a
+dotenv line, the last one wins), so the key is never an argument and never printed.
+The file is never mounted or passed with `--env-file`: it holds the chatbot's other
+secrets, which the step has no use for. The preflight refuses when the variable is
+unset, the file missing or unreadable, or the line absent or empty. Both secrets
+reach the container as environment variables, never as arguments: `embeddings_manager make` gains environment defaults for its Neo4j user
 and password, the names `bundle_generator` already reads, and the OpenAI client reads
 `OPENAI_API_KEY` itself.
 

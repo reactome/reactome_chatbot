@@ -4,8 +4,10 @@ A pipeline cannot run in this repository's CI, and Jenkins' linter needs a Jenki
 server, so this reads the file's structure:
 
 - thin: every shell step runs deploy/release/embeddings.sh, on one line, and the
-  only Groovy is the shared library's two calls, the credentials and the archive;
-- the credential ids are the contract's, and the stages run in its order;
+  only Groovy is the shared library's two calls, who started the run, the
+  credentials and the archive;
+- the credential ids and parameters are the contract's, every parameter a string
+  empty by default, and the stages run in the contract's order;
 - no host, address, account or absolute path is written in it, and no mail is sent;
 - nothing lets a failing step pass;
 - what is archived is the report and the manifest, never the bundle.
@@ -26,10 +28,12 @@ CONTRACT = ROOT / "specs/016-embeddings-release-step/contracts/jenkins-job.md"
 STEP = re.compile(
     r"""^'deploy/release/embeddings\.sh (preflight|build|check|publish) "\$RELEASE"'$"""
 )
-#: The shared library's calls, the only Groovy a stage may hold.
+#: The shared library's calls and who started the run: the only Groovy a stage
+#: may hold.
 LIBRARY_CALLS = (
     "utils.checkUpstreamBuildsSucceeded('GenerateGraphDatabase')",
     "env.RELEASE = utils.getReleaseVersion()",
+    "env.STARTED_BY = currentBuild.getBuildCauses()*.shortDescription.join('; ')",
 )
 
 
@@ -57,6 +61,23 @@ def contract_credentials(contract: str) -> set[str]:
     return set(re.findall(r"^\| `([^`]+)` \|", section, re.M))
 
 
+def contract_parameters(contract: str) -> list[str]:
+    section = contract.split("## Parameters", 1)[1].split("\n## ", 1)[0]
+    return re.findall(r"^\| `([^`]+)` \|", section, re.M)
+
+
+def parameters_of(code: str) -> list[tuple[str, str, str]]:
+    """Each parameter's kind, name and default, in the file's order."""
+    match = re.search(r"\bparameters\s*\{(.*?)\n\s*\}", code, re.S)
+    if match is None:
+        return []
+    return re.findall(
+        r"^\s*(\w+)\(name:\s*'([^']*)',\s*defaultValue:\s*'([^']*)'",
+        match.group(1),
+        re.M,
+    )
+
+
 def contract_stages(contract: str) -> list[str]:
     section = contract.split("## Stages, in order", 1)[1].split("\n## ", 1)[0]
     return re.findall(r"^\| `([^`]+)` \|", section, re.M)
@@ -67,7 +88,15 @@ def problems(text: str, contract: str) -> list[str]:
     out: list[str] = []
     code = code_of(text)
 
-    if re.search(r"\bparameters\s*\{", code):
+    # Parameters: the contract's, each a string, empty unless a person sets it.
+    found_parameters = parameters_of(code)
+    names_given = [name for _, name, _ in found_parameters]
+    if names_given != contract_parameters(contract):
+        out.append(f"parameters {names_given}, not the contract's")
+    for kind, name, default in found_parameters:
+        if kind != "string" or default != "":
+            out.append(f"parameter {name}: a {kind} defaulting to {default!r}")
+    if re.search(r"\bRELEASE\b", " ".join(names_given)):
         out.append("parameters: the release number comes from the job's folder")
 
     # Credentials: by literal id, each one the contract lists.
@@ -77,6 +106,11 @@ def problems(text: str, contract: str) -> list[str]:
             out.append(f"a credential id that is not a literal: {found}")
         elif found.strip("'") not in listed:
             out.append(f"credential {found} is not in the contract")
+
+    # The OpenAI key is the script's to read, from CHATBOT_ENV_FILE (research R4):
+    # the Jenkinsfile names neither it nor the file.
+    if re.search(r"OPENAI_API_KEY|openai|\.env\b|env-file", code, re.I):
+        out.append("the OpenAI key or its file named: the script reads them")
 
     # Stages: the contract's, in its order.
     names = [name for name, _ in stages(code)]
@@ -118,7 +152,7 @@ def problems(text: str, contract: str) -> list[str]:
         ("unstable", r"\bunstable\s*\("),
         ("returnStatus", r"\breturnStatus\b"),
         ("|| true", r"\|\|\s*true"),
-        ("currentBuild", r"\bcurrentBuild\b"),
+        ("currentBuild.result", r"\bcurrentBuild\.(result|currentResult)\b"),
         ("propagate: false", r"\bpropagate:\s*false"),
     ):
         if re.search(pattern, code):
@@ -164,10 +198,8 @@ def test_the_jenkinsfile_holds_to_its_rules(jenkinsfile: str, contract: str) -> 
 
 def test_the_contract_is_read(contract: str) -> None:
     """A parser that finds nothing would make every comparison pass."""
-    assert contract_credentials(contract) == {
-        "neo4jUsernamePassword",
-        "openai-embeddings-api-key",
-    }
+    assert contract_credentials(contract) == {"neo4jUsernamePassword"}
+    assert contract_parameters(contract) == ["ACCEPT_DROP", "ACCEPT_DROP_REASON"]
     assert contract_stages(contract) == [
         "Check graph step",
         "Preflight",
@@ -190,10 +222,35 @@ def test_the_secrets_are_only_where_they_are_used(jenkinsfile: str) -> None:
 
 #: (what, text replaced, its replacement, words the rule's problem contains)
 BROKEN = [
-    ("a parameter", "pipeline {", "pipeline {\n  parameters { }", "parameters"),
+    (
+        "an unlisted parameter",
+        "string(name: 'ACCEPT_DROP_REASON'",
+        "string(name: 'RELEASE_NUMBER', defaultValue: '', description: 'x')\n"
+        "    string(name: 'ACCEPT_DROP_REASON'",
+        "parameters",
+    ),
+    (
+        "the release as a parameter",
+        "string(name: 'ACCEPT_DROP_REASON'",
+        "string(name: 'RELEASE', defaultValue: '', description: 'x')\n"
+        "    string(name: 'ACCEPT_DROP_REASON'",
+        "the job's folder",
+    ),
+    (
+        "a parameter with a default",
+        "string(name: 'ACCEPT_DROP', defaultValue: ''",
+        "string(name: 'ACCEPT_DROP', defaultValue: 'all'",
+        "defaulting to 'all'",
+    ),
+    (
+        "a parameter of another kind",
+        "string(name: 'ACCEPT_DROP', defaultValue: ''",
+        "booleanParam(name: 'ACCEPT_DROP', defaultValue: ''",
+        "a booleanParam",
+    ),
     (
         "an unlisted credential",
-        "'openai-embeddings-api-key'",
+        "'neo4jUsernamePassword'",
         "'some-other-key'",
         "not in the contract",
     ),
@@ -202,6 +259,14 @@ BROKEN = [
         "'neo4jUsernamePassword'",
         "NEO4J_ID",
         "not a literal",
+    ),
+    (
+        "the OpenAI key as a credential",
+        "passwordVariable: 'NEO4J_PASSWORD')",
+        "passwordVariable: 'NEO4J_PASSWORD'),\n"
+        "          string(credentialsId: 'neo4jUsernamePassword', variable: "
+        "'OPENAI_API_KEY')",
+        "the OpenAI key",
     ),
     ("stages renamed", "stage('Check') {", "stage('Checks') {", "stages"),
     (
@@ -251,6 +316,12 @@ BROKEN = [
         "disableConcurrentBuilds()",
         "disableConcurrentBuilds()\n    catchError",
         "catchError",
+    ),
+    (
+        "a result overwritten",
+        "disableConcurrentBuilds()",
+        "disableConcurrentBuilds()\n    currentBuild.result = 'SUCCESS'",
+        "currentBuild.result",
     ),
     ("a host", "'GenerateGraphDatabase'", "'graph.example.org'", "a host"),
     ("an address", "'GenerateGraphDatabase'", "'10.0.0.1'", "an address"),
