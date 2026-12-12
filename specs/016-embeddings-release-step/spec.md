@@ -7,6 +7,8 @@
 **Status**: Built in the repository (#333, #334, #335). Not yet run: the `[owner]`
 and `[server]` tasks in `tasks.md` (the OpenAI credential, the role's S3 permissions,
 the Jenkins job, the first run, the switch on dev and production) are open.
+Amended 2026-12-12 (Stories 5 and 6, FR-012 to FR-017): the step also builds the User
+Guide bundle, compares answer quality itself, and lets a person accept a checked drop.
 
 **Input**: Decision, 2026-12-11: "there should be a Jenkinsfile inside the
 reactome_chatbot repo that we would run as a step in the release to do this." The
@@ -14,6 +16,12 @@ embeddings go to S3 so they can be pulled onto dev, production and anywhere else
 Settled the same day: the step runs on the release server's Jenkins, as one of the
 release's steps, and it writes to S3 with that server's own AWS role, not with an
 access key held by Jenkins.
+
+Amended 2026-12-12 by the user: the size check stays, but a person who has looked at
+a drop can accept it; the answer-quality comparison and the size check belong in this
+step, well before the website moves to dev or production, and not in the website's
+release; and the step builds the User Guide's embeddings too, every run. Every tool
+the step runs, runs in a container image; the Jenkinsfile and its script are glue.
 
 ## Context
 
@@ -83,6 +91,12 @@ break each in one way; each is refused with a message naming what is wrong.
    collection there, **Then** the check fails and names the collection and both
    counts. A previous bundle without a manifest (older layout), or none at all, is
    reported and does not fail the check.
+4. **Given** a drop the check refused, and a person who has looked at it and judged
+   it right, **When** the step is run again with the drop accepted and a reason given,
+   **Then** the check passes that collection, and the report and the run's page
+   record the counts, the reason and who started the run. Accepting a drop without a
+   reason is refused, and an accepted drop covers only the release and collections it
+   names.
 
 ---
 
@@ -115,9 +129,10 @@ uploaded and again at the upload itself.
 
 ### User Story 4 - Dev and production move to the new bundle (Priority: P2)
 
-At the release switch, dev and then production install the new release's bundle from
-S3, register it, restart the chatbot and check the answers, with the previous bundle
-kept for a rollback.
+At the release switch, dev and then production install the new release's bundles
+from S3, register them, restart the chatbot and check that it answers, with the
+previous bundles kept for a rollback. Answer quality was already compared by the step
+(Story 6), so the switch only confirms the chatbot serves the new bundles.
 
 **Why this priority**: the step's value is only realised when a server serves the
 bundle, but this happens on servers, outside this repository; here it is recorded as
@@ -133,6 +148,65 @@ naming release N and the answer sweep passing.
    and the chatbot answers.
 2. **Given** the new bundle answers worse, **When** the documented rollback is
    followed, **Then** the previous bundle is served again without a download.
+
+---
+
+### User Story 5 - The User Guide bundle comes from the guide on the site (Priority: P1)
+
+Every run also builds the User Guide bundle for the release, from the User Guide's
+own source files in the website's repository, checks it as the Reactome bundle is
+checked, and publishes it beside it.
+
+**Why this priority**: the User Guide bundle in use was built in September 2026 from
+ten pages of the old site, before the guide was rewritten, so the chatbot answers
+questions about the site from a guide that no longer matches it. The new site serves
+the guide as an application shell, so scraping its pages yields almost nothing.
+
+**Independent Test**: build the User Guide bundle in a test from a small folder of
+guide source files with fake embeddings; every page and section becomes documents
+with its title and address, and the bundle passes the check. A page missing, a guide
+folder empty, or a source commit not recorded each fail with a message.
+
+**Acceptance Scenarios**:
+
+1. **Given** the website repository at a stated commit, **When** the step builds,
+   **Then** `openai/text-embedding-3-large/userguide/ReleaseN` is built from the guide's
+   source files at that commit, and its manifest names the commit.
+2. **Given** a guide page split into sections by its headings, **When** it is loaded,
+   **Then** each section is a document carrying the page title, the section heading and
+   the page's address on the site, so an answer can link to it.
+3. **Given** the User Guide bundle for release N is already published, **When** the
+   step runs, **Then** only what is not yet published is built and published; neither
+   bundle is ever replaced.
+
+---
+
+### User Story 6 - Answer quality is compared before anything is published (Priority: P1)
+
+After both bundles pass their checks, the step compares what the chatbot's retrievers
+return from the new bundles with what they return from the previous release's
+published bundles, for a fixed set of questions, and archives the comparison for a
+person to read, before publishing.
+
+**Why this priority**: the comparison is the only measure of whether answers got
+better or worse. Run in the step, it is read days before the website moves; run at the
+switch, as first planned, a bad bundle is found only once a server serves it.
+
+**Independent Test**: with stubbed retrievers, two bundles that return the same
+documents give a comparison saying so; two that differ give one listing, per question
+and collection, what was gained and lost. No paid service is called in the suite.
+
+**Acceptance Scenarios**:
+
+1. **Given** both new bundles checked, and the previous release's bundles on S3,
+   **When** the step compares, **Then** it fetches the previous bundles without
+   credentials, captures each retriever's results for both, and archives the
+   comparison as JSON and as a short summary on the run's page.
+2. **Given** no previous bundle for a collection, **When** the step compares, **Then**
+   the comparison says so and the step goes on.
+3. **Given** a comparison showing large changes, **When** the step finishes, **Then**
+   the run is marked unstable for a person to read, not failed: the comparison has no
+   right answer, only a difference. The size check stays the step's gate.
 
 ---
 
@@ -184,6 +258,25 @@ naming release N and the answer sweep passing.
   store: no test calls a paid service or writes to S3.
 - **FR-011**: `deploy/rebuilding-embeddings.md` MUST describe the release step and
   the switch on a server (Story 4), replacing the manual sequence as the normal path.
+- **FR-012**: A person MUST be able to accept a refused drop by running the step with
+  the drop accepted and a reason; the reason, the counts and who started the run MUST
+  be in the report and on the run's page. Without a reason, accepting is refused.
+- **FR-013**: The step MUST build the User Guide bundle every run, from the guide's
+  source files in the website's repository at a commit the run states (by default the
+  repository's main at the time of the run), and record that commit in the bundle's
+  manifest. It MUST NOT read the guide from a web page.
+- **FR-014**: The User Guide bundle MUST be checked (FR-006) and published (FR-007)
+  as the Reactome bundle is: never replacing a published one.
+- **FR-015**: Before publishing, the step MUST compare the new bundles' retrieval
+  results with the previous release's published bundles and archive the comparison.
+  Large changes mark the run unstable; they do not fail it.
+- **FR-016**: Every program the step runs (Python, the AWS client, any language
+  runtime or service client) MUST run in a container image. The Jenkinsfile and
+  `deploy/release/embeddings.sh` are glue: they call `docker`, `git` and the shell's
+  standard utilities only. A test refuses `python`, `pip`, `aws`, `node`, `java` or
+  `R` called on the host.
+- **FR-017**: The disk check MUST count both bundles, their archives and the previous
+  bundles fetched for the comparison.
 
 ### Key Entities
 
@@ -193,7 +286,13 @@ naming release N and the answer sweep passing.
 - **Check report**: what the check found, per collection: documents in the manifest,
   in the store and in the keyword index, and the previous release's count if known.
 - **Step workspace**: the run's own folder on the release server, holding at most one
-  release's bundle.
+  release's bundle of each kind, and the previous bundles while they are compared.
+- **User Guide bundle**: `<model>/userguide/Release<N>`, built from the guide's source
+  files; its manifest names the website commit they came from.
+- **Comparison**: per question and collection, the documents each retriever returned
+  from the previous bundle and the new one, and what was gained and lost.
+- **Accepted drop**: the release, the collections, the reason and who started the
+  run, recorded in the report.
 
 ## Success Criteria *(mandatory)*
 
@@ -218,21 +317,20 @@ naming release N and the answer sweep passing.
   role, the server's ambient credentials; no access key in Jenkins. Whether the role
   allows the write is a task for the server's owner (user).
 
-### Open questions for the user
+### Session 2026-12-12
 
-These are recorded with the assumption the work proceeds on; none blocks it.
-
-1. **How large a drop fails the check?** Assumed: a collection with fewer than 95%
-   of the previous release's documents fails. Reactome grows between releases, so a
-   real drop is rare and worth a person's look; the threshold is one constant.
-2. **Is the retrieval comparison a gate in the step, or at the switch?** Assumed: at
-   the switch, on dev (Story 4). `bin/retrieval_baseline` needs both bundles installed
-   and the OpenAI key, and its result is a difference for a person to read, not a
-   pass or fail. The step's own gate is the cheaper count comparison (Story 2,
-   scenario 3).
-3. **Should the step also rebuild the user guide bundle?** Assumed: no. It is built
-   from the user guide, not the graph, changes on its own schedule, and is at
-   Release95 on beta. Only the Reactome bundle is built here.
+- Q: How large a drop fails the check? → A: Below 95% of the previous release's
+  documents, as assumed; a person who has checked a drop can accept it (Story 2,
+  scenario 4; FR-012) (user).
+- Q: Is the retrieval comparison a gate in the step, or at the switch? → A: In this
+  step, before publishing, well before the website moves; a report for a person, not
+  a gate (Story 6; FR-015) (user).
+- Q: Should the step also rebuild the User Guide bundle? → A: Yes, every run (Story 5;
+  FR-013). Its source is the guide's files in the website's repository, since the new
+  site serves the guide as an application shell (user; source settled from the
+  release server's answers).
+- Q: Where do the tools run? → A: In container images; the Jenkinsfile and its script
+  are glue (FR-016) (user).
 
 ## Assumptions
 

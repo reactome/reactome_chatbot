@@ -155,9 +155,9 @@ first run's sizes are archived in the check report, so the figure can be revised
 From `deploy/beta/README.md`: the chatbot runs from a pinned image with the host's
 `embeddings/` folder mounted at `/app/embeddings`; `embeddings/current` names the
 bundles in use, and `embeddings_manager install` (pull + use) writes it. So the switch
-on a server is: `install` the new bundle (both bundles on disk for a while), capture a
-retrieval baseline before and after and compare (constitution II), restart the
-chatbot, run the answer sweep, and keep the old bundle until the release is settled.
+on a server is: `install` the new bundles (old and new on disk for a while), restart
+the chatbot, run the answer sweep, and keep the old bundles until the release is
+settled. (Amended 2026-12-12: the retrieval comparison moved into the step, R12.)
 Rollback is `embeddings_manager use <old id>` and a restart: no download. These are
 server tasks ([server]); this repository documents them.
 
@@ -165,3 +165,46 @@ The answer endpoint tells its caller which release the bundle is
 (`EmbeddingEnvironment.get_release`, read at start-up), and the caller drops answers
 cached against another release, so the restart that switches the bundle is what
 invalidates them.
+
+## R11. The User Guide bundle's source (2026-12-12)
+
+**Decision**: build it from the guide's MDX files in the website repository
+(`projects/website-angular/content/documentation/userguide/`, ten pages and a
+folder in December 2026), fetched at a stated commit inside a container (a shallow
+clone by the `alpine/git` image, or the website's own content image), and loaded by a
+new MDX loader beside `html_loader.py`: the front matter's title, the page split at
+its second-level headings, each section a document with the page title, the heading,
+and the page's address on the site (`/documentation/userguide/<page>#<heading>`).
+MDX components the guide uses (figures, callouts) are reduced to their text; images
+to their alt text.
+
+**Why**: the bundle in use was built on 18 September 2026 from ten HTML pages of the
+old site, snapshotted on 14 September, before the guide was rewritten. The new site
+serves `/userguide` as an application shell (about 1,245 words, mostly CSS), so
+scraping it yields nothing useful; the MDX files are the guide itself.
+
+**Alternatives**: render the pages with a browser and scrape (slow, and depends on a
+running site); keep the September snapshots (out of date).
+
+## R12. The comparison in the step (2026-12-12)
+
+**Decision**: after both bundles pass `check`, the step fetches the previous
+release's published bundle of each kind into the run's folder (anonymous reads, as
+`pull` does), runs `bin/retrieval_baseline capture` against the previous and the new
+bundle in the chatbot image, then `compare`, and archives both captures, the
+comparison and a short text summary. It needs `OPENAI_API_KEY` to embed the fixed
+questions (a few hundred short texts: cents). Large changes (a threshold on the share
+of question-collections whose results changed) mark the run unstable; nothing fails
+it. The previous bundles are deleted after the comparison.
+
+**Why**: the user wants answer quality known before the website release begins, not
+found on dev after the switch.
+
+## R13. Accepting a drop (2026-12-12)
+
+**Decision**: a job parameter `ACCEPT_DROP` (the collections, comma-separated, or
+`all`) and `ACCEPT_DROP_REASON` (free text, required when `ACCEPT_DROP` is set). The
+check passes those collections' drops, records the counts, the reason and the run's
+starter (`BUILD_USER_ID`, or the cause's user) in the report, and `publish` repeats
+the check with the same acceptance. An acceptance names one run's release only: it
+is not stored anywhere a later run would find it.
