@@ -5,7 +5,7 @@
 **Created**: 2026-12-11
 
 **Status**: Built in the repository (#333, #334, #335). Not yet run: the `[owner]`
-and `[server]` tasks in `tasks.md` (the OpenAI key's file, the role's S3 permissions,
+and `[server]` tasks in `tasks.md` (the OpenAI credential, the role's S3 permissions,
 the Jenkins job, the first run, the switch on dev and production) are open.
 Amended 2026-12-12 (Stories 5 and 6, FR-012 to FR-017): the step also builds the User
 Guide bundle, compares answer quality itself, and lets a person accept a checked drop.
@@ -238,11 +238,9 @@ and collection, what was gained and lost. No paid service is called in the suite
   same commit as the scripts it runs, so the bundle is written by the code that will
   read it.
 - **FR-004**: The step MUST read the graph through a connection given by Jenkins
-  credentials. The embedding key MUST be the `OPENAI_API_KEY` line of the release
-  server's existing chatbot `.env` file, whose path Jenkins gives as the environment
-  variable `CHATBOT_ENV_FILE` (amended 2026-12-12: not a Jenkins credential); only
-  that line is read, and the file is never passed whole to a container. Neither
-  secret is written into a command line visible to other processes, or printed.
+  credentials, and the embedding key MUST be a Jenkins secret-text credential named
+  by its id, holding that key only: never a file of the chatbot's that holds other
+  secrets. Neither is written into a command line visible to other processes.
 - **FR-005**: Before building, the step MUST refuse when a bundle for the release is
   already published, when it cannot tell whether one is, and when the disk has less
   free space than the build needs.
@@ -334,9 +332,11 @@ and collection, what was gained and lost. No paid service is called in the suite
   release server's answers).
 - Q: Where do the tools run? → A: In container images; the Jenkinsfile and its script
   are glue (FR-016) (user).
-- Q: Where does the step get the OpenAI key? → A: From the release server's existing
-  chatbot `.env` file, its `OPENAI_API_KEY` line only, at a path Jenkins sets as
-  `CHATBOT_ENV_FILE`; not a Jenkins credential (FR-004, research R4) (owner).
+- Q: Could the step take the OpenAI key from the release server's chatbot `.env`
+  instead of a credential? → A: No: the Jenkins user would need to read the whole
+  file, exposing the chatbot's other secrets to every Jenkins user. The key stays the
+  secret-text credential `openai-embeddings-api-key`, holding only the key (FR-004,
+  research R4) (owner; the `.env` route, briefly built in #337, was undone).
 
 ## Assumptions
 

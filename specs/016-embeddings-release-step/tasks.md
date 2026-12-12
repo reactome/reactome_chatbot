@@ -70,10 +70,8 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 ## Phase 7: Owner and server set-up
 
-- [ ] T017 [owner] Set `CHATBOT_ENV_FILE` on the job or its folder in the release
-  Jenkins to the release server's chatbot `.env` file, readable by the Jenkins user
-  and holding an `OPENAI_API_KEY` line (amended 2026-12-12: no Jenkins credential
-  for the key; read by `embeddings.sh` since T023)
+- [ ] T017 [owner] Create the `openai-embeddings-api-key` secret-text credential in
+  the release Jenkins, holding the OpenAI key only (not the chatbot's `.env`)
 - [ ] T018 [owner] Confirm the release server's role allows, on the embeddings
   prefix, `s3:PutObject` and `s3:GetObject`, and `s3:ListBucket` for that prefix
   (research R5); without `ListBucket` the preflight stops on a 403
@@ -94,12 +92,10 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   refused; `Jenkinsfile` parameters `ACCEPT_DROP` and `ACCEPT_DROP_REASON` passed to
   `deploy/release/embeddings.sh` by name; tests in `tests/data_generation/test_release_bundle.py`
   and `tests/deploy/` (#337)
-- [x] T031 The OpenAI key from the release server's chatbot `.env` (owner's decision,
-  2026-12-12; FR-004, research R4): `embeddings.sh` reads only its `OPENAI_API_KEY`
-  line from `$CHATBOT_ENV_FILE`, refused at the preflight when unset, missing,
-  unreadable or without the line; the `openai-embeddings-api-key` credential removed
-  from `Jenkinsfile` and the contract; tests with a fixture `.env` holding other
-  secrets (#337)
+- [x] T031 ~~The OpenAI key from the release server's chatbot `.env`~~ (#337),
+  undone the same day by the owner's decision (FR-004, research R4): the key stays
+  the `openai-embeddings-api-key` credential, and the Jenkinsfile test refuses a
+  `.env` named in it (#339)
 - [x] T024 [US5] `src/data_generation/userguide/mdx_loader.py`: front matter title,
   sections at headings of levels 2 to 4 (the guide uses all three: the ReactomeGSA
   page only level 4, the ORCID tutorial level 3 under one level 2), each with the page

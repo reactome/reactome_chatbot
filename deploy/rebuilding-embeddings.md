@@ -18,7 +18,7 @@ acceptance of a checked drop (below), empty by default. Its stages, each one run
 | stage | what it does | stops the run when |
 |---|---|---|
 | Check graph step | the graph database step succeeded for this release | it has not |
-| Preflight | reads the OpenAI key from the server's chatbot `.env`; pulls the chatbot image for this commit; checks the disk; asks S3 whether the bundle is published | no key; no image; too little disk; already published, or S3 will not say |
+| Preflight | pulls the chatbot image for this commit; checks the disk; asks S3 whether the bundle is published | no image; too little disk; already published, or S3 will not say |
 | Build | `embeddings_manager make`, in the image, from the server's graph | the build fails, or the graph is of another release |
 | Check | opens the bundle with the chatbot's own reader and checks it | a check fails (below) |
 | Publish | checks again, then uploads once, then reads it back anonymously | anything fails; a published bundle is never replaced |
@@ -55,14 +55,10 @@ and the OpenAI key. It is done at the switch, below.
 - **The graph**, reachable from the host's network at `bolt://localhost:7687`
   (`NEO4J_URI` overrides it), with the Jenkins credential `neo4jUsernamePassword`,
   the one the other release steps use.
-- **The OpenAI key**, from the release server's existing chatbot `.env` file. Its
-  path is set in Jenkins, on the job or its folder, as the environment variable
-  `CHATBOT_ENV_FILE`; it is never written in this repository. The script reads only
-  that file's `OPENAI_API_KEY` line (a dotenv line; the last one wins), never echoes
-  it, and passes it to the container by name; the file itself, which holds other
-  secrets, is never mounted or handed to a container. The Jenkins user must be able
-  to read it. The preflight stops when the variable is unset, the file is missing or
-  unreadable, or the line is absent or empty.
+- **The OpenAI key**, as the Jenkins secret-text credential
+  `openai-embeddings-api-key`, holding that key and nothing else. Not the chatbot's
+  `.env` file: the Jenkins user would need to read all of it, and every Jenkins user
+  would then reach the chatbot's other secrets.
 - **S3 write access through the server's own role**: no AWS key is held by Jenkins.
   The role needs, on the embeddings prefix, `s3:PutObject` and `s3:GetObject`, and
   `s3:ListBucket` for that prefix. Without `ListBucket`, S3 answers a missing key
