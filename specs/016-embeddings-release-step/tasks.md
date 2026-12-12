@@ -117,9 +117,10 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   `compare`, writes the summary; a `Compare` stage between `Check` and `Publish` that
   marks the run unstable over the threshold; archived; tests with stubbed retrievers
   and S3 (research R12) (#342)
-- [ ] T028 FR-016: a test in `tests/deploy/` refusing `python`, `pip`, `aws`, `node`,
+- [x] T028 FR-016: a test in `tests/deploy/` refusing `python`, `pip`, `aws`, `node`,
   `java` or `R` called on the host by `Jenkinsfile` or `deploy/release/embeddings.sh`,
-  seen failing on a planted call
+  seen failing on a planted call; also refuses any host command not docker, git or a standard
+  utility (#343)
 - [ ] T029 `deploy/rebuilding-embeddings.md`: both bundles, accepting a drop, reading
   the comparison, the switch without its own comparison
 - [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
