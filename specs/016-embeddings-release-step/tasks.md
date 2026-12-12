@@ -96,10 +96,13 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   undone the same day by the owner's decision (FR-004, research R4): the key stays
   the `openai-embeddings-api-key` credential, and the Jenkinsfile test refuses a
   `.env` named in it (#339)
-- [ ] T024 [US5] `src/data_generation/userguide/mdx_loader.py`: front matter title,
-  sections at second-level headings, each with the page title, heading and site
-  address; components reduced to text, images to alt text (research R11); tests from
-  a small fixture folder of MDX pages
+- [x] T024 [US5] `src/data_generation/userguide/mdx_loader.py`: front matter title,
+  sections at headings of levels 2 to 4 (the guide uses all three: the ReactomeGSA
+  page only level 4, the ORCID tutorial level 3 under one level 2), each with the page
+  title, heading and site address, its anchor made as the website's `addAnchorIds.ts`
+  makes it; components reduced to text, images to alt text; every page the guide's
+  index links to must be there (research R11); tests from a small fixture folder of
+  MDX pages (#338)
 - [ ] T025 [US5] `embeddings_manager make` for `userguide/Release<N>` from a guide
   folder and a website commit, recorded in the manifest; `release_bundle check`
   extended to the User Guide bundle's collection; tests with fake embeddings
