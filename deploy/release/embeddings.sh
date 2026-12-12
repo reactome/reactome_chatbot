@@ -2,7 +2,7 @@
 # The embeddings release step's host side (spec 016,
 # specs/016-embeddings-release-step/contracts/jenkins-job.md).
 #
-#   deploy/release/embeddings.sh <preflight|build|check|publish> <release>
+#   deploy/release/embeddings.sh <preflight|build|check|compare|publish> <release>
 #
 # The Jenkinsfile runs one action per stage. Each run builds two bundles: the
 # Reactome bundle, from the release's graph, and the User Guide bundle, from
@@ -19,6 +19,10 @@
 #              this release's finished bundle; the guide fetched at the
 #              website commit first
 #   check      the checks of research R7, reported to $WORK/check-*.json
+#   compare    what the chatbot's retrievers return from each new bundle against
+#              the previous release's published one (research R12), to
+#              $WORK/compare-*; exits 3 when the results changed more than
+#              UNSTABLE_ABOVE, for the Jenkinsfile to mark the run unstable
 #   publish    the same checks, then one conditional upload each, with the
 #              server's role
 #
@@ -32,7 +36,7 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 <preflight|build|check|publish> <release>" >&2
+    echo "usage: $0 <preflight|build|check|compare|publish> <release>" >&2
     exit 64
 }
 [ $# -eq 2 ] || usage
@@ -68,6 +72,10 @@ fi
 GIT_IMAGE=${GIT_IMAGE:-alpine/git:v2.54.0}
 WEBSITE_REPO=${WEBSITE_REPO:-https://github.com/reactome/WebsiteAngular.git}
 GUIDE_FOLDER=projects/website-angular/content/documentation
+
+# The share of question-collection results that may change before the
+# comparison marks the run unstable (research R12). Not a gate: a person reads it.
+UNSTABLE_ABOVE=${UNSTABLE_ABOVE:-0.5}
 
 KINDS="reactome userguide"
 bundle_of() { echo "$MODEL/$1/Release$RELEASE"; }
@@ -288,10 +296,78 @@ each() {
     return "$failed"
 }
 
+# The previous release's bundle of each kind built, fetched anonymously into
+# $WORK/previous, captured and compared with the new one by
+# bin/retrieval_baseline in the image; both captures, the comparison and a
+# summary are written to $WORK for the archive. The previous bundles are
+# removed afterwards. Exits 3 when any comparison is over UNSTABLE_ABOVE.
+compare() {
+    prepare_work
+    if [ -z "${OPENAI_API_KEY:-}" ]; then
+        echo "OPENAI_API_KEY is not set: the comparison embeds its questions with it." >&2
+        exit 1
+    fi
+    export OPENAI_API_KEY
+    local kinds kind bundle previous base status unstable=0
+    kinds=$(to_build)
+    local summary=$WORK/compare-Release$RELEASE.txt
+    : >"$summary"
+    for kind in $kinds; do
+        bundle=$(bundle_of "$kind")
+        previous=previous/$MODEL/$kind/Release$((RELEASE - 1))
+        base=compare-$kind-Release$RELEASE
+        rm -rf "${WORK:?}/previous"
+        # The previous bundle is the comparison's, not the release's: one that
+        # cannot be fetched or read is reported and marks the run unstable, and
+        # the new bundles are still published.
+        if ! module fetch-previous "$bundle"; then
+            echo "$kind: the Release$((RELEASE - 1)) bundle could not be fetched; not" \
+                "compared." | tee -a "$summary"
+            unstable=1
+            continue
+        fi
+        if [ ! -d "$WORK/$previous" ]; then
+            echo "$kind: no Release$((RELEASE - 1)) bundle published to compare with." |
+                tee -a "$summary"
+            continue
+        fi
+        if ! run_image -e OPENAI_API_KEY -- ./bin/retrieval_baseline capture \
+            --embeddings-dir "/app/embeddings/$previous" \
+            --out "/app/embeddings/$base-previous.json"; then
+            echo "$kind: the Release$((RELEASE - 1)) bundle could not be searched; not" \
+                "compared." | tee -a "$summary"
+            unstable=1
+            continue
+        fi
+        run_image -e OPENAI_API_KEY -- ./bin/retrieval_baseline capture \
+            --embeddings-dir "/app/embeddings/$bundle" \
+            --out "/app/embeddings/$base-new.json"
+        status=0
+        run_image -e OPENAI_API_KEY -- ./bin/retrieval_baseline compare \
+            "/app/embeddings/$base-previous.json" "/app/embeddings/$base-new.json" \
+            --json "/app/embeddings/$base.json" --summary "/app/embeddings/$base.txt" \
+            --unstable-above "$UNSTABLE_ABOVE" >/dev/null || status=$?
+        case $status in
+        0) ;;
+        3) unstable=1 ;;
+        *) exit "$status" ;;
+        esac
+        { echo "$kind:"; cat "$WORK/$base.txt"; } | tee -a "$summary"
+    done
+    rm -rf "${WORK:?}/previous"
+    if [ "$unstable" = 1 ]; then
+        echo "More than $UNSTABLE_ABOVE of the results changed, or a previous bundle" \
+            "could not be compared: for a person to read ($summary). The run is" \
+            "marked unstable, not failed." >&2
+        exit 3
+    fi
+}
+
 case $ACTION in
 preflight) preflight ;;
 build) build ;;
 check) each check ;;
+compare) compare ;;
 publish) each publish ;;
 *) usage ;;
 esac

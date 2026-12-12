@@ -27,7 +27,7 @@ environment by name. A value lasts one run: nothing stores it for the next.
 | id | kind | used for |
 |---|---|---|
 | `neo4jUsernamePassword` | username and password | the release server's graph; the id the other release steps use |
-| `openai-embeddings-api-key` | secret text | the embedding calls; holds the OpenAI key and nothing else; new, to be created by the owner |
+| `openai-embeddings-api-key` | secret text | the embedding calls, in `Build` and `Compare`; holds the OpenAI key and nothing else; new, to be created by the owner |
 
 No AWS credential: S3 is written with the release server's own role (research R5).
 Not the chatbot's `.env` file: reading it would give the job, and every Jenkins
@@ -41,6 +41,7 @@ user, the chatbot's other secrets (research R4).
 | `Preflight` | `deploy/release/embeddings.sh preflight "$RELEASE"` | the image cannot be pulled; too little disk; both bundles already published, or the role cannot tell for either; an acceptance without a reason; a `WEBSITE_COMMIT` that is not a full commit, or the website's main cannot be read |
 | `Build` | `deploy/release/embeddings.sh build "$RELEASE"` | the build fails, including a graph of another release, or the guide cannot be fetched or read |
 | `Check` | `deploy/release/embeddings.sh check "$RELEASE"` | any check of research R7 fails, for either bundle |
+| `Compare` | `deploy/release/embeddings.sh compare "$RELEASE"`, with `openai-embeddings-api-key`; exit 3 marks the run **unstable** and the run goes on (research R12) | the comparison fails otherwise: the new bundle cannot be searched, or the script errs |
 | `Publish` | `deploy/release/embeddings.sh publish "$RELEASE"` | the check fails again, the key is taken, the write is refused, or the bundle is not then readable anonymously |
 
 Each run builds, checks and publishes the bundles the preflight found unpublished:
@@ -49,12 +50,14 @@ left as it is; never replaced. The preflight records its decisions in
 `embeddings-run/state/` (`build`, the kinds to build; `website-commit`).
 
 Archived, always: `embeddings-run/*.json` (the check reports, `check-Release<N>.json`
-for Reactome and `check-userguide-Release<N>.json`) and
-`embeddings-run/**/manifest.json`. Nothing else of the bundles.
+for Reactome and `check-userguide-Release<N>.json`; the comparison's captures and
+results, `compare-<kind>-Release<N>-previous.json`, `-new.json` and `.json`),
+`embeddings-run/*.txt` (the comparison's summaries, `compare-Release<N>.txt` for the
+run) and `embeddings-run/**/manifest.json`. Nothing else of the bundles.
 
 ## The host script
 
-`deploy/release/embeddings.sh <preflight|build|check|publish> <release>`
+`deploy/release/embeddings.sh <preflight|build|check|compare|publish> <release>`
 
 | variable | default | meaning |
 |---|---|---|
@@ -66,7 +69,8 @@ for Reactome and `check-userguide-Release<N>.json`) and
 | `GIT_IMAGE` | `alpine/git:v2.54.0` | the image that resolves the website's main and fetches the guide |
 | `WEBSITE_REPO` | the website's public repository on GitHub | where the guide is fetched from |
 | `WEBSITE_COMMIT` | the job's parameter; empty: the website's main, resolved by `preflight` | the commit the guide is read at |
-| `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `OPENAI_API_KEY` | from the credentials | `build` only; passed by name, never as arguments |
+| `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `OPENAI_API_KEY` | from the credentials | `build`, and `compare` for the key; passed by name, never as arguments |
+| `UNSTABLE_ABOVE` | `0.5` | the share of question-collection results that may change before `compare` exits 3 |
 | `ACCEPT_DROP`, `ACCEPT_DROP_REASON` | the job's parameters | an accepted drop; passed to every call of the module by name |
 | `STARTED_BY` (or `BUILD_USER_ID`) | the build's causes | who started the run, recorded with an accepted drop |
 
@@ -82,3 +86,4 @@ Exit status 0 on success; anything else fails the stage.
 | `check` | the checks of research R7; writes the report; exits 1 on any failure; a drop named in `--accept-drop` (default `$ACCEPT_DROP`), with `--accept-drop-reason`, passes and is recorded |
 | any, with an acceptance that has no reason, or names a collection the bundle lacks | exits 2 before asking S3 or opening anything |
 | `publish` | `check`, then a conditional upload, then an anonymous read-back of its size |
+| `fetch-previous` | unpacks the previous release's published bundle of the same kind into `previous/` anonymously, by ranged reads; says so and writes nothing when there is none |

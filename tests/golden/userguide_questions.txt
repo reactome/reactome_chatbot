@@ -1,0 +1,26 @@
+# Fixed question set for the User Guide bundle's retrieval baseline (spec 016,
+# T027). One per line; blank lines and `#` comments are ignored.
+#
+# How-to questions about the website, spanning the guide's pages: the Pathway
+# Browser, the Details Panel, searching, the analysis tools and ReactomeGSA,
+# diseases, review status, ReactomeFIViz, claiming works with ORCID and
+# installing the site as an app.
+
+How do I find a pathway in the Pathway Browser?
+What does the event hierarchy show?
+How do I zoom into a pathway diagram?
+What do the subpathway icons in an enhanced high-level diagram mean?
+What is in the Molecules tab of the Details Panel?
+Where can I download a pathway diagram as an image?
+How do I search Reactome for a gene name?
+How do I analyse a list of gene identifiers?
+Which identifiers can I submit for pathway analysis?
+What does Project to human do?
+How do I analyse expression data across several datasets?
+How do I come back to my analysis results later?
+How are disease pathways shown in Reactome?
+What does the review status of an event mean?
+How do I use ReactomeFIViz in Cytoscape?
+How do I add my Reactome works to my ORCID record?
+How do I sign out of ORCID?
+Can I install Reactome as an app on my phone?
