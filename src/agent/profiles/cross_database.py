@@ -124,7 +124,7 @@ class CrossDatabaseGraphBuilder(BaseGraphBuilder):
         self, state: CrossDatabaseState, config: RunnableConfig
     ) -> CrossDatabaseState:
         if state["safety"] != "true":
-            inappropriate_input = f"This is the user's question and it is NOT appropriate for you to answer: {state["user_input"]}. \n\n explain that you are unable to answer the question but you can answer questions about topics related to the Reactome Pathway Knowledgebase or UniProt Knowledgebas."
+            inappropriate_input = f"This is the user's question and it is NOT appropriate for you to answer: {state["user_input"]}. \n\n explain that you are unable to answer the question but you can answer questions about topics related to the Reactome Pathway Knowledgebase or UniProt Knowledgebase."
             return CrossDatabaseState(
                 user_input=inappropriate_input,
                 reactome_answer="",

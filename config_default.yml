@@ -55,7 +55,7 @@ messages:
   after3-example:
     message: |-
       This message will be triggered after the 3rd message of a chat, until the end of Jan '25.
-      This message only sends to non-authenticated users and users logged in with their GMail account.
+      This message only sends to non-authenticated users and users logged in with their Gmail account.
     enabled: false
     recipients:
       - guests

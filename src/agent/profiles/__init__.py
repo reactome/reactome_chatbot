@@ -28,7 +28,7 @@ CHAT_PROFILES: dict[str, Profile] = {
     ),
     ProfileName.Cross_Database_Prototype.lower(): Profile(
         name=ProfileName.Cross_Database_Prototype,
-        description="Early version of an AI assistant with knowledge from multiple bio-databases (**Reactome** + **Uniprot**).",
+        description="Early version of an AI assistant with knowledge from multiple bio-databases (**Reactome** + **UniProt**).",
         graph_builder=create_cross_database_graph,
     ),
     ProfileName.Plant_Reactome.lower(): Profile(
