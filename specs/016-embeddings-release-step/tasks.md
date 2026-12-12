@@ -121,8 +121,8 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   `java` or `R` called on the host by `Jenkinsfile` or `deploy/release/embeddings.sh`,
   seen failing on a planted call; also refuses any host command not docker, git or a standard
   utility (#343)
-- [ ] T029 `deploy/rebuilding-embeddings.md`: both bundles, accepting a drop, reading
-  the comparison, the switch without its own comparison
+- [x] T029 `deploy/rebuilding-embeddings.md`: both bundles, accepting a drop, reading
+  the comparison, the switch without its own comparison (#344)
 - [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
   hand from the release server's copy, so release 99's comparison has a previous bundle
 
