@@ -64,9 +64,11 @@ and the OpenAI key. It is done at the switch, below.
   `s3:ListBucket` for that prefix. Without `ListBucket`, S3 answers a missing key
   with 403, and the preflight stops because it cannot tell "not published" from
   "not allowed".
-- **Disk**: `MIN_FREE_GB` (12 by default) free where the job's workspace is, for the
-  image (1.5 GB), the bundle (3.4 GB for Release 95), its archive (1.3 GB) and room
-  for the stores to grow while being written.
+- **Disk**: `MIN_FREE_GB` (18 by default) free where the job's workspace is, for the
+  image (1.5 GB), the Reactome bundle (3.4 GB for Release 95) and its archive
+  (1.3 GB), the User Guide bundle and its archive (under 0.1 GB each), the previous
+  release's bundles fetched for the comparison, and room for the stores to grow
+  while being written.
 
 Replacing a published bundle is a person's decision, made by deleting it from S3
 first; the step has no option to overwrite.

@@ -4,14 +4,26 @@
 #
 #   deploy/release/embeddings.sh <preflight|build|check|publish> <release>
 #
-# The Jenkinsfile runs one action per stage. Each runs the chatbot's own image
-# for the commit this script is checked out at, so the bundle is built and
-# checked by the code that will read it. The host needs Docker and nothing else.
+# The Jenkinsfile runs one action per stage. Each run builds two bundles: the
+# Reactome bundle, from the release's graph, and the User Guide bundle, from
+# the guide's source files in the website's repository (Story 5). Every
+# program runs in a container image (FR-016): the chatbot's own image for the
+# commit this script is checked out at, so the bundles are built and checked by
+# the code that will read them, and a git image to fetch the guide. The host
+# needs Docker, git and the shell's standard utilities, nothing else.
 #
-#   preflight  the image can be pulled; enough disk; the bundle is not published
-#   build      `embeddings_manager make`, or reuse this release's finished bundle
-#   check      the checks of research R7, reported to $WORK/check-Release<N>.json
-#   publish    the same checks, then one conditional upload with the server's role
+#   preflight  the image can be pulled; enough disk for both bundles; which
+#              bundles are not yet published (each published one is left
+#              alone; both published stops the run); the website commit
+#   build      for each bundle to build: `embeddings_manager make`, or reuse
+#              this release's finished bundle; the guide fetched at the
+#              website commit first
+#   check      the checks of research R7, reported to $WORK/check-*.json
+#   publish    the same checks, then one conditional upload each, with the
+#              server's role
+#
+# What preflight decides is written under $WORK/state/, and read by the later
+# stages: which bundles to build, and the website commit, resolved once.
 #
 # Secrets (NEO4J_USERNAME, NEO4J_PASSWORD, OPENAI_API_KEY) reach the container by
 # name, never as arguments, which every process on the host can read. So do an
@@ -36,17 +48,42 @@ WORK=${WORK:-$PWD/embeddings-run}
 # Absolute, and spelt one way, for `docker -v` and for the comparison in build.
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd -P)
+STATE=$WORK/state
 MODEL=${MODEL:-openai/text-embedding-3-large}
 export NEO4J_URI=${NEO4J_URI:-bolt://localhost:7687}
-MIN_FREE_GB=${MIN_FREE_GB:-12}
+# Free space the run needs, in GB (research R9, FR-017): the chatbot image
+# (1.5), the Reactome bundle (3.4 for Release 95) and its archive (1.3), the
+# User Guide bundle and its archive (under 0.1 each), the previous release's
+# bundles fetched for the comparison (3.4, and 1.3 for the archive while it is
+# unpacked), and room for the stores to grow while being written.
+MIN_FREE_GB=${MIN_FREE_GB:-18}
 if [ -z "${IMAGE:-}" ]; then
     # Seven characters cut from the full hash, as CI tags the image. Not
     # `rev-parse --short`, which lengthens an ambiguous hash.
     commit=$(git -C "$REPO" rev-parse HEAD)
     IMAGE=public.ecr.aws/reactome/reactome-chatbot:${commit:0:7}
 fi
-BUNDLE=$MODEL/reactome/Release$RELEASE
-REPORT=check-Release$RELEASE.json
+# The guide's source: the website's public repository, and the folder holding
+# userguide.mdx and userguide/ (research R11). Fetched with a pinned git image.
+GIT_IMAGE=${GIT_IMAGE:-alpine/git:v2.54.0}
+WEBSITE_REPO=${WEBSITE_REPO:-https://github.com/reactome/WebsiteAngular.git}
+GUIDE_FOLDER=projects/website-angular/content/documentation
+
+KINDS="reactome userguide"
+bundle_of() { echo "$MODEL/$1/Release$RELEASE"; }
+# The Reactome report keeps the name it had before the User Guide joined it.
+report_of() {
+    if [ "$1" = reactome ]; then
+        echo "check-Release$RELEASE.json"
+    else
+        echo "check-$1-Release$RELEASE.json"
+    fi
+}
+
+refuse() {
+    echo "$*" >&2
+    exit 1
+}
 
 # Run a command in the image, with the run's folder as its embeddings/ and the
 # host's network: Neo4j on the server, and the server's role for S3.
@@ -75,8 +112,42 @@ module() {
         python -m data_generation.reactome.release_bundle "$@"
 }
 
+# Git in its own image, with the run's folder as /work.
+run_git() {
+    docker run --rm -v "$WORK:/work" -w /work --entrypoint sh "$GIT_IMAGE" \
+        -c 'umask 0000 && exec "$@"' sh "$@"
+}
+
 prepare_work() {
     chmod 0777 "$WORK"
+}
+
+# The bundles preflight found unpublished, one kind per line.
+to_build() {
+    [ -f "$STATE/build" ] || refuse "No $STATE/build: run the preflight first."
+    cat "$STATE/build"
+}
+
+website_commit() {
+    [ -s "$STATE/website-commit" ] ||
+        refuse "No website commit in $STATE: run the preflight first."
+    cat "$STATE/website-commit"
+}
+
+# The website commit the guide is read at: WEBSITE_COMMIT, a full hash, or the
+# website's main at this moment, resolved once and recorded for the build.
+resolve_website_commit() {
+    local commit=${WEBSITE_COMMIT:-}
+    if [ -z "$commit" ]; then
+        commit=$(run_git git ls-remote "$WEBSITE_REPO" refs/heads/main |
+            awk 'NR == 1 { print $1 }') || commit=""
+        [ -n "$commit" ] || refuse "Cannot read the main branch of $WEBSITE_REPO."
+        echo "The User Guide is read at the website's main, $commit."
+    fi
+    # Spelt out: a range like a-f can match capitals in some locales.
+    [[ $commit =~ ^[0123456789abcdef]{40}$ ]] ||
+        refuse "WEBSITE_COMMIT must be a full 40-character commit, not '$commit'."
+    echo "$commit" >"$STATE/website-commit"
 }
 
 preflight() {
@@ -93,21 +164,66 @@ preflight() {
     need_kb=$((MIN_FREE_GB * 1024 * 1024))
     if [ $((free_kb + held_kb)) -lt "$need_kb" ]; then
         echo "$((free_kb / 1024 / 1024)) GB free where $WORK is, and the build needs" \
-            "$MIN_FREE_GB GB (spec 016, research R9)." >&2
+            "$MIN_FREE_GB GB: both bundles, their archives and the previous" \
+            "release's bundles for the comparison (spec 016, research R9)." >&2
         exit 1
     fi
-    module absent "$BUNDLE"
+
+    mkdir -p "$STATE"
+    chmod 0777 "$STATE"
+    local kind status unpublished=""
+    for kind in $KINDS; do
+        status=0
+        module absent "$(bundle_of "$kind")" || status=$?
+        case $status in
+        0) unpublished="$unpublished$kind"$'\n' ;;
+        1) echo "$(bundle_of "$kind") is published already: left as it is." ;;
+        *) exit "$status" ;;
+        esac
+    done
+    if [ -z "$unpublished" ]; then
+        refuse "Both bundles of release $RELEASE are published. Replacing one is a" \
+            "person's decision: delete it first, then run the step again."
+    fi
+    printf '%s' "$unpublished" >"$STATE/build"
+    if grep -qx userguide "$STATE/build"; then
+        resolve_website_commit
+    fi
 }
 
-build() {
-    prepare_work
-    # One release's bundle at most: earlier releases' bundles and archives go.
-    find "${WORK:?}" -mindepth 4 -maxdepth 4 -type d ! -path "$WORK/$BUNDLE" \
-        -exec rm -rf {} +
-    find "${WORK:?}" -mindepth 4 -maxdepth 4 -type f -name '*.zip' -delete
+# The guide's pages at the website commit, into $WORK/guide: userguide.mdx and
+# userguide/, as the loader reads them. A shallow, sparse fetch of that one
+# commit, which is checked to be the one checked out.
+fetch_guide() {
+    local commit=$1
+    rm -rf "${WORK:?}/guide" "${WORK:?}/guide-src"
+    run_git sh -c '
+        set -eu
+        git init -q guide-src
+        cd guide-src
+        git remote add origin "$1"
+        git sparse-checkout set --no-cone "/$3/userguide.mdx" "/$3/userguide/"
+        git fetch -q --depth 1 --filter=blob:none origin "$2"
+        git checkout -q FETCH_HEAD
+        [ "$(git rev-parse HEAD)" = "$2" ]
+        mkdir /work/guide
+        cp -R "$3/userguide.mdx" "$3/userguide" /work/guide/
+        cd /work
+        rm -rf guide-src
+    ' sh "$WEBSITE_REPO" "$commit" "$GUIDE_FOLDER"
+    [ -f "$WORK/guide/userguide.mdx" ] ||
+        refuse "The guide was not found in $WEBSITE_REPO at $commit, under $GUIDE_FOLDER."
+}
 
-    if [ -f "$WORK/$BUNDLE/manifest.json" ] && [ ! -e "$WORK/$BUNDLE/.incomplete" ]; then
-        echo "$BUNDLE is already built in $WORK: reused, not rebuilt."
+finished() {
+    [ -f "$WORK/$1/manifest.json" ] && [ ! -e "$WORK/$1/.incomplete" ]
+}
+
+build_reactome() {
+    local bundle
+    bundle=$(bundle_of reactome)
+    if finished "$bundle"; then
+        echo "$bundle is already built in $WORK: reused, not rebuilt."
         return
     fi
     local name
@@ -119,13 +235,63 @@ build() {
     done
     export NEO4J_USERNAME NEO4J_PASSWORD OPENAI_API_KEY
     run_image -e NEO4J_URI -e NEO4J_USERNAME -e NEO4J_PASSWORD -e OPENAI_API_KEY -- \
-        ./bin/embeddings_manager make "$BUNDLE"
+        ./bin/embeddings_manager make "$bundle"
+}
+
+build_userguide() {
+    local bundle commit
+    bundle=$(bundle_of userguide)
+    commit=$(website_commit)
+    # Reused only when built from the same commit: another commit is another guide.
+    if finished "$bundle" && grep -q "\"commit\": \"$commit\"" "$WORK/$bundle/manifest.json"; then
+        echo "$bundle is already built in $WORK at $commit: reused, not rebuilt."
+        return
+    fi
+    if [ -z "${OPENAI_API_KEY:-}" ]; then
+        echo "OPENAI_API_KEY is not set: the build needs it from its Jenkins credential." >&2
+        exit 1
+    fi
+    export OPENAI_API_KEY
+    fetch_guide "$commit"
+    run_image -e OPENAI_API_KEY -- \
+        ./bin/embeddings_manager make "$bundle" \
+        --guide-dir /app/embeddings/guide --website-commit "$commit"
+    rm -rf "${WORK:?}/guide"
+}
+
+build() {
+    prepare_work
+    local kinds keep=()
+    kinds=$(to_build)
+    # One release's bundles at most: earlier releases' bundles and archives go.
+    local kind
+    for kind in $KINDS; do
+        keep+=(! -path "$WORK/$(bundle_of "$kind")")
+    done
+    find "${WORK:?}" -mindepth 4 -maxdepth 4 -type d "${keep[@]}" -exec rm -rf {} +
+    find "${WORK:?}" -mindepth 4 -maxdepth 4 -type f -name '*.zip' -delete
+
+    for kind in $kinds; do
+        "build_$kind"
+    done
+}
+
+# check or publish, for each bundle to build; every bundle is checked before
+# the stage fails, so one report does not hide the other.
+each() {
+    local action=$1 kinds kind failed=0
+    kinds=$(to_build)
+    for kind in $kinds; do
+        module "$action" "$(bundle_of "$kind")" \
+            --report "/app/embeddings/$(report_of "$kind")" || failed=$?
+    done
+    return "$failed"
 }
 
 case $ACTION in
 preflight) preflight ;;
 build) build ;;
-check) module check "$BUNDLE" --report "/app/embeddings/$REPORT" ;;
-publish) module publish "$BUNDLE" --report "/app/embeddings/$REPORT" ;;
+check) each check ;;
+publish) each publish ;;
 *) usage ;;
 esac

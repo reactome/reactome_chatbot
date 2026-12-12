@@ -1,8 +1,10 @@
-"""deploy/release/embeddings.sh, the release step's host side (spec 016, T009).
+"""deploy/release/embeddings.sh, the release step's host side (spec 016, T009, T026).
 
 Run for real, with a stub `docker` first on PATH that records each call and
-plays the image's part: `absent` answers as the test says, and `make` leaves a
-finished bundle in the mounted folder. Nothing is pulled, built or uploaded.
+plays the images' parts: `absent` answers as the test says, per bundle; the
+git image answers `ls-remote` with a fixed commit and "fetches" a guide into
+the mounted folder; and `make` leaves a finished bundle there. Nothing is
+pulled, fetched, built or uploaded.
 """
 
 import os
@@ -17,7 +19,11 @@ ROOT = Path(__file__).resolve().parents[2]
 BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 SCRIPT = ROOT / "deploy/release/embeddings.sh"
-BUNDLE = "openai/text-embedding-3-large/reactome/Release99"
+MODEL = "openai/text-embedding-3-large"
+BUNDLE = f"{MODEL}/reactome/Release99"
+GUIDE_BUNDLE = f"{MODEL}/userguide/Release99"
+MAIN = "1111111111111111111111111111111111111111"
+CHOSEN = "2222222222222222222222222222222222222222"
 SECRETS = {
     "NEO4J_USERNAME": "reader-name-for-test",
     "NEO4J_PASSWORD": "neo4j-password-for-test",
@@ -25,20 +31,44 @@ SECRETS = {
 }
 
 STUB = r"""#!/usr/bin/env bash
-# A stand-in for docker: one line per call, then the image's part.
-printf '%s\n' "$*" >> "$STUB_LOG"
+# A stand-in for docker: one line per call (a script's lines joined), then the
+# image's part.
+all="$*"
+printf '%s\n' "${all//$'\n'/ }" >> "$STUB_LOG"
 [ "$1" = pull ] && exit "${STUB_PULL:-0}"
 [ "$1" = run ] || exit 0
 mount=""
 for arg in "$@"; do
-    case $arg in *:/app/embeddings) mount=${arg%:/app/embeddings} ;; esac
+    case $arg in
+    *:/app/embeddings) mount=${arg%:/app/embeddings} ;;
+    *:/work) mount=${arg%:/work} ;;
+    esac
 done
 case " $* " in
-*" absent "*) exit "${STUB_ABSENT:-0}" ;;
+*" ls-remote "*)
+    [ -n "${STUB_MAIN-x}" ] && printf '%s\trefs/heads/main\n' "${STUB_MAIN-$MAIN}"
+    exit "${STUB_GIT:-0}"
+    ;;
+*" sparse-checkout "*)
+    [ "${STUB_GIT:-0}" = 0 ] || exit "$STUB_GIT"
+    mkdir -p "$mount/guide/userguide"
+    echo '---' > "$mount/guide/userguide.mdx"
+    exit 0
+    ;;
+*" absent "*"/reactome/"*) exit "${STUB_ABSENT_REACTOME:-${STUB_ABSENT:-0}}" ;;
+*" absent "*"/userguide/"*) exit "${STUB_ABSENT_USERGUIDE:-${STUB_ABSENT:-0}}" ;;
 *" make "*)
-    mkdir -p "$mount/$STUB_BUNDLE"
-    echo '{}' > "$mount/$STUB_BUNDLE/manifest.json"
-    rm -f "$mount/$STUB_BUNDLE/.incomplete"
+    bundle=""
+    previous=""
+    for arg in "$@"; do
+        [ "$previous" = make ] && bundle=$arg
+        previous=$arg
+    done
+    mkdir -p "$mount/$bundle"
+    commit=""
+    case " $* " in *" --website-commit "*) commit=${*##* --website-commit } ;; esac
+    echo "{\"commit\": \"${commit%% *}\"}" > "$mount/$bundle/manifest.json"
+    rm -f "$mount/$bundle/.incomplete"
     ;;
 esac
 exit "${STUB_RUN:-0}"
@@ -60,9 +90,10 @@ class Run:
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.bin.parent),
             "STUB_LOG": str(self.log),
-            "STUB_BUNDLE": BUNDLE,
+            "MAIN": MAIN,
             "WORK": str(self.work),
             "IMAGE": "chatbot:test",
+            "GIT_IMAGE": "git:test",
             "MIN_FREE_GB": "0",
             **env,
         }
@@ -80,10 +111,27 @@ class Run:
     def runs(self, word: str) -> list[str]:
         return [c for c in self.calls() if c.startswith("run ") and f" {word} " in c]
 
+    def state(self, name: str) -> str:
+        return (self.work / "state" / name).read_text()
+
+    def planned(self, *kinds: str, commit: str = MAIN) -> None:
+        """What a preflight would have left: the bundles to build, the commit."""
+        state = self.work / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "build").write_text("".join(f"{kind}\n" for kind in kinds))
+        (state / "website-commit").write_text(commit + "\n")
+
 
 @pytest.fixture
 def run(tmp_path: Path) -> Run:
     return Run(tmp_path)
+
+
+def finished(run: Run, bundle: str, commit: str = "") -> Path:
+    directory = run.work / bundle
+    directory.mkdir(parents=True)
+    (directory / "manifest.json").write_text(f'{{"commit": "{commit}"}}')
+    return directory
 
 
 def test_usage_is_refused(run: Run) -> None:
@@ -100,20 +148,26 @@ def test_the_image_is_this_commits(run: Run) -> None:
         text=True,
         check=True,
     ).stdout.strip()
+    run.planned("reactome")
     result = run("check", "99", IMAGE="")
     assert result.returncode == 0, result.stderr
     image = f"public.ecr.aws/reactome/reactome-chatbot:{commit[:7]}"
     assert f" {image} " in run.calls()[0]
 
 
-def test_preflight_pulls_checks_disk_then_asks_s3(run: Run) -> None:
+# --- preflight ---------------------------------------------------------------
+
+
+def test_preflight_pulls_checks_disk_then_asks_s3_for_both(run: Run) -> None:
     result = run("preflight", "99")
     assert result.returncode == 0, result.stderr
     assert run.calls()[0] == "pull --quiet chatbot:test"
-    (absent,) = run.runs("absent")
-    assert absent.endswith(f"release_bundle absent {BUNDLE}")
-    assert "--net=host" in absent
+    reactome, userguide = run.runs("absent")
+    assert reactome.endswith(f"release_bundle absent {BUNDLE}")
+    assert userguide.endswith(f"release_bundle absent {GUIDE_BUNDLE}")
+    assert "--net=host" in reactome
     assert stat.S_IMODE(run.work.stat().st_mode) == 0o777
+    assert run.state("build") == "reactome\nuserguide\n"
 
 
 def test_preflight_stops_without_the_image(run: Run) -> None:
@@ -127,26 +181,140 @@ def test_preflight_stops_on_too_little_disk(run: Run) -> None:
     result = run("preflight", "99", MIN_FREE_GB="999999")
     assert result.returncode != 0
     assert "the build needs 999999 GB" in result.stderr
+    assert "both bundles" in result.stderr
     assert run.runs("absent") == []
 
 
-@pytest.mark.parametrize("answer", ["1", "2"])
-def test_preflight_stops_when_published_or_unknown(run: Run, answer: str) -> None:
-    assert run("preflight", "99", STUB_ABSENT=answer).returncode == int(answer)
+def test_the_disk_needed_counts_both_bundles_and_the_previous_ones() -> None:
+    """FR-017: the default grew from the Reactome bundle's 12 GB."""
+    text = SCRIPT.read_text()
+    assert "MIN_FREE_GB=${MIN_FREE_GB:-18}" in text
+
+
+@pytest.mark.parametrize("kind", ["REACTOME", "USERGUIDE"])
+def test_preflight_stops_when_s3_will_not_say(run: Run, kind: str) -> None:
+    assert run("preflight", "99", **{f"STUB_ABSENT_{kind}": "2"}).returncode == 2
+    assert not (run.work / "state" / "build").exists()
+
+
+def test_preflight_stops_when_both_are_published(run: Run) -> None:
+    result = run("preflight", "99", STUB_ABSENT="1")
+    assert result.returncode == 1
+    assert "Both bundles of release 99 are published" in result.stderr
+    assert "person's decision" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("published", "left"), [("REACTOME", "userguide\n"), ("USERGUIDE", "reactome\n")]
+)
+def test_a_published_bundle_is_left_and_the_other_built(
+    run: Run, published: str, left: str
+) -> None:
+    result = run("preflight", "99", **{f"STUB_ABSENT_{published}": "1"})
+    assert result.returncode == 0, result.stderr
+    assert "published already: left as it is" in result.stdout
+    assert run.state("build") == left
+
+
+def test_preflight_resolves_the_websites_main_once(run: Run) -> None:
+    result = run("preflight", "99")
+    assert result.returncode == 0, result.stderr
+    (ls_remote,) = run.runs("ls-remote")
+    assert " git:test " in ls_remote
+    assert "https://github.com/reactome/WebsiteAngular.git refs/heads/main" in (
+        ls_remote
+    )
+    assert run.state("website-commit") == MAIN + "\n"
+    assert MAIN in result.stdout
+
+
+def test_preflight_takes_the_stated_commit(run: Run) -> None:
+    result = run("preflight", "99", WEBSITE_COMMIT=CHOSEN)
+    assert result.returncode == 0, result.stderr
+    assert run.runs("ls-remote") == []
+    assert run.state("website-commit") == CHOSEN + "\n"
+
+
+@pytest.mark.parametrize("commit", ["main", CHOSEN[:12], "ABCDEF" * 6 + "ABCD"])
+def test_preflight_refuses_a_commit_that_is_not_one(run: Run, commit: str) -> None:
+    result = run("preflight", "99", WEBSITE_COMMIT=commit)
+    assert result.returncode != 0
+    assert "full 40-character commit" in result.stderr
+
+
+def test_preflight_refuses_when_main_cannot_be_read(run: Run) -> None:
+    result = run("preflight", "99", STUB_MAIN="", STUB_GIT="128")
+    assert result.returncode != 0
+    assert "Cannot read the main branch" in result.stderr
+
+
+def test_no_commit_is_needed_when_the_guide_is_published(run: Run) -> None:
+    result = run("preflight", "99", STUB_ABSENT_USERGUIDE="1")
+    assert result.returncode == 0, result.stderr
+    assert run.runs("ls-remote") == []
+
+
+# --- build -------------------------------------------------------------------
 
 
 def test_build_passes_secrets_by_name_only(run: Run) -> None:
+    run.planned("reactome", "userguide")
+    result = run("build", "99", **SECRETS)
+    assert result.returncode == 0, result.stderr
+    reactome, userguide = run.runs("make")
+    assert reactome.endswith(f"./bin/embeddings_manager make {BUNDLE}")
+    for name, value in SECRETS.items():
+        assert f"-e {name} " in reactome
+        assert value not in "\n".join(run.calls())
+    assert "-e NEO4J_URI " in reactome
+    assert "-e OPENAI_API_KEY " in userguide
+    assert "NEO4J" not in userguide, "the guide needs no graph"
+
+
+def test_build_fetches_the_guide_at_the_commit_in_the_git_image(run: Run) -> None:
+    run.planned("userguide", commit=CHOSEN)
+    result = run("build", "99", **SECRETS)
+    assert result.returncode == 0, result.stderr
+    (fetch,) = run.runs("sparse-checkout")
+    assert " git:test " in fetch
+    assert f"-v {run.work}:/work " in fetch
+    assert fetch.endswith(
+        "https://github.com/reactome/WebsiteAngular.git "
+        f"{CHOSEN} projects/website-angular/content/documentation"
+    )
+    (make,) = run.runs("make")
+    assert make.endswith(
+        f"make {GUIDE_BUNDLE} --guide-dir /app/embeddings/guide "
+        f"--website-commit {CHOSEN}"
+    )
+    calls = run.calls()
+    assert calls.index(fetch) < calls.index(make)
+    assert not (run.work / "guide").exists(), "the copy goes once embedded"
+
+
+def test_a_failed_fetch_fails_the_build_before_make(run: Run) -> None:
+    run.planned("userguide")
+    assert run("build", "99", STUB_GIT="128", **SECRETS).returncode == 128
+    assert run.runs("make") == []
+
+
+def test_build_builds_only_what_preflight_found_unpublished(run: Run) -> None:
+    run.planned("userguide")
     result = run("build", "99", **SECRETS)
     assert result.returncode == 0, result.stderr
     (make,) = run.runs("make")
-    assert make.endswith(f"./bin/embeddings_manager make {BUNDLE}")
-    for name, value in SECRETS.items():
-        assert f"-e {name} " in make
-        assert value not in "\n".join(run.calls())
-    assert "-e NEO4J_URI " in make
+    assert GUIDE_BUNDLE in make
+
+
+def test_build_needs_the_preflight(run: Run) -> None:
+    result = run("build", "99", **SECRETS)
+    assert result.returncode != 0
+    assert "run the preflight first" in result.stderr
+    assert run.calls() == []
 
 
 def test_build_refuses_without_its_secrets(run: Run) -> None:
+    run.planned("reactome")
     secrets = dict(SECRETS, OPENAI_API_KEY="")
     result = run("build", "99", **secrets)
     assert result.returncode != 0
@@ -154,60 +322,92 @@ def test_build_refuses_without_its_secrets(run: Run) -> None:
     assert run.runs("make") == []
 
 
-def test_build_reuses_a_finished_bundle(run: Run) -> None:
-    bundle = run.work / BUNDLE
-    bundle.mkdir(parents=True)
-    (bundle / "manifest.json").write_text("{}")
+def test_build_reuses_finished_bundles(run: Run) -> None:
+    run.planned("reactome", "userguide")
+    finished(run, BUNDLE)
+    finished(run, GUIDE_BUNDLE, commit=MAIN)
     result = run("build", "99")  # no secrets: they are not needed
     assert result.returncode == 0, result.stderr
     assert "reused, not rebuilt" in result.stdout
     assert run.runs("make") == []
+    assert run.runs("sparse-checkout") == []
+
+
+def test_a_guide_built_at_another_commit_is_rebuilt(run: Run) -> None:
+    run.planned("userguide", commit=CHOSEN)
+    finished(run, GUIDE_BUNDLE, commit=MAIN)
+    result = run("build", "99", **SECRETS)
+    assert result.returncode == 0, result.stderr
+    assert len(run.runs("make")) == 1
 
 
 def test_build_rebuilds_an_unfinished_bundle(run: Run) -> None:
-    bundle = run.work / BUNDLE
-    bundle.mkdir(parents=True)
-    (bundle / "manifest.json").write_text("{}")
-    (bundle / ".incomplete").touch()
+    run.planned("reactome")
+    (finished(run, BUNDLE) / ".incomplete").touch()
     result = run("build", "99", **SECRETS)
     assert result.returncode == 0, result.stderr
     assert len(run.runs("make")) == 1
 
 
 def test_build_keeps_one_release_only(run: Run) -> None:
+    run.planned("reactome")
     older = run.work / BUNDLE.replace("Release99", "Release98")
     (older / "pathways").mkdir(parents=True)
+    older_guide = run.work / GUIDE_BUNDLE.replace("Release99", "Release98")
+    older_guide.mkdir(parents=True)
     zipped = run.work / BUNDLE.replace("Release99", "Release98.zip")
     zipped.write_bytes(b"zip")
     current = run.work / BUNDLE / "csv_files"
     current.mkdir(parents=True)
     (current / "pathways.csv").write_text("kept")
+    guide = finished(run, GUIDE_BUNDLE)
     result = run("build", "99", **SECRETS)
     assert result.returncode == 0, result.stderr
     assert not older.exists()
+    assert not older_guide.exists()
     assert not zipped.exists()
     assert (current / "pathways.csv").read_text() == "kept"
+    assert guide.exists(), "this release's User Guide bundle is kept"
 
 
 def test_a_failed_make_fails_the_build(run: Run) -> None:
+    run.planned("reactome")
     assert run("build", "99", STUB_RUN="3", **SECRETS).returncode == 3
 
 
+# --- check and publish -------------------------------------------------------
+
+
 @pytest.mark.parametrize("action", ["check", "publish"])
-def test_check_and_publish_report_to_the_run_folder(run: Run, action: str) -> None:
+def test_check_and_publish_report_each_bundle(run: Run, action: str) -> None:
+    run.planned("reactome", "userguide")
     result = run(action, "99")
     assert result.returncode == 0, result.stderr
-    (call,) = run.runs(action)
-    assert call.endswith(
+    reactome, userguide = run.runs(action)
+    assert reactome.endswith(
         f"release_bundle {action} {BUNDLE} "
         "--report /app/embeddings/check-Release99.json"
     )
-    assert f"-v {run.work}:/app/embeddings " in call
+    assert userguide.endswith(
+        f"release_bundle {action} {GUIDE_BUNDLE} "
+        "--report /app/embeddings/check-userguide-Release99.json"
+    )
+    assert f"-v {run.work}:/app/embeddings " in reactome
 
 
 @pytest.mark.parametrize("action", ["check", "publish"])
-def test_a_failed_check_or_publish_fails_the_stage(run: Run, action: str) -> None:
+def test_only_what_was_built_is_checked_and_published(run: Run, action: str) -> None:
+    run.planned("userguide")
+    assert run(action, "99").returncode == 0
+    (call,) = run.runs(action)
+    assert GUIDE_BUNDLE in call
+
+
+@pytest.mark.parametrize("action", ["check", "publish"])
+def test_a_failure_fails_the_stage_after_both_are_tried(run: Run, action: str) -> None:
+    run.planned("reactome", "userguide")
     assert run(action, "99", STUB_RUN="1").returncode == 1
+    assert len(run.runs(action)) == 2
 
 
 ACCEPTANCE = {
@@ -220,9 +420,10 @@ ACCEPTANCE = {
 @pytest.mark.parametrize("action", ["preflight", "check", "publish"])
 def test_an_accepted_drop_reaches_the_module_by_name(run: Run, action: str) -> None:
     """Every call of the module, `absent` too, so the preflight can refuse one."""
+    run.planned("reactome")
     result = run(action, "99", **ACCEPTANCE)
     assert result.returncode == 0, result.stderr
-    (call,) = run.runs("absent" if action == "preflight" else action)
+    call = run.runs("absent" if action == "preflight" else action)[0]
     for name in ("ACCEPT_DROP", "ACCEPT_DROP_REASON", "STARTED_BY", "BUILD_USER_ID"):
         assert f"-e {name} " in call
     calls = "\n".join(run.calls())

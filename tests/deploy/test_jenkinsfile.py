@@ -207,7 +207,11 @@ def test_the_contract_is_read(contract: str) -> None:
         "neo4jUsernamePassword",
         "openai-embeddings-api-key",
     }
-    assert contract_parameters(contract) == ["ACCEPT_DROP", "ACCEPT_DROP_REASON"]
+    assert contract_parameters(contract) == [
+        "ACCEPT_DROP",
+        "ACCEPT_DROP_REASON",
+        "WEBSITE_COMMIT",
+    ]
     assert contract_stages(contract) == [
         "Check graph step",
         "Preflight",

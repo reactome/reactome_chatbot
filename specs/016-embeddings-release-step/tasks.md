@@ -106,10 +106,10 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 - [x] T025 [US5] `embeddings_manager make` for `userguide/Release<N>` from a guide
   folder and a website commit, recorded in the manifest; `release_bundle check`
   extended to the User Guide bundle's collection; tests with fake embeddings (#340)
-- [ ] T026 [US5] `deploy/release/embeddings.sh`: fetch the guide at `WEBSITE_COMMIT`
+- [x] T026 [US5] `deploy/release/embeddings.sh`: fetch the guide at `WEBSITE_COMMIT`
   (default: the website's main, resolved once and recorded) in a container; build,
   check and publish both bundles, each only if not yet published; the disk check
-  counts both (FR-017); `Jenkinsfile` parameter `WEBSITE_COMMIT`; tests
+  counts both (FR-017); `Jenkinsfile` parameter `WEBSITE_COMMIT`; tests (#341)
 - [ ] T027 [US6] The comparison: `embeddings.sh compare` fetches the previous
   bundles anonymously, runs `bin/retrieval_baseline capture` for previous and new and
   `compare`, writes the summary; a `Compare` stage between `Check` and `Publish` that
