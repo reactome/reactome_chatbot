@@ -9,9 +9,7 @@
 // deploy/release/embeddings.sh, which a stage only runs; it sends no mail, and
 // names no host, address, account, role or path. Its parameters are a person's
 // acceptance of a checked drop, which the script reads by name. S3 is written
-// with the release server's own role, so no AWS credential is named here. The
-// OpenAI key is read by the script from the server's chatbot .env file, whose
-// path Jenkins sets on the job or its folder as CHATBOT_ENV_FILE: never here.
+// with the release server's own role, so no AWS credential is named here.
 // tests/deploy/test_jenkinsfile.py holds the file to this.
 
 import org.reactome.release.jenkins.utilities.Utilities
@@ -57,7 +55,8 @@ pipeline {
     stage('Build') {
       steps {
         withCredentials([
-          usernamePassword(credentialsId: 'neo4jUsernamePassword', usernameVariable: 'NEO4J_USERNAME', passwordVariable: 'NEO4J_PASSWORD')
+          usernamePassword(credentialsId: 'neo4jUsernamePassword', usernameVariable: 'NEO4J_USERNAME', passwordVariable: 'NEO4J_PASSWORD'),
+          string(credentialsId: 'openai-embeddings-api-key', variable: 'OPENAI_API_KEY')
         ]) {
           sh 'deploy/release/embeddings.sh build "$RELEASE"'
         }

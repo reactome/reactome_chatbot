@@ -26,20 +26,18 @@ environment by name. A value lasts one run: nothing stores it for the next.
 | id | kind | used for |
 |---|---|---|
 | `neo4jUsernamePassword` | username and password | the release server's graph; the id the other release steps use |
+| `openai-embeddings-api-key` | secret text | the embedding calls; holds the OpenAI key and nothing else; new, to be created by the owner |
 
 No AWS credential: S3 is written with the release server's own role (research R5).
-No OpenAI credential: the key is the `OPENAI_API_KEY` line of the release server's
-chatbot `.env` file, whose path Jenkins sets on the job or its folder as the
-environment variable `CHATBOT_ENV_FILE`, never written in this repository (research
-R4). The script reads that one line; the file is never mounted or passed whole to a
-container.
+Not the chatbot's `.env` file: reading it would give the job, and every Jenkins
+user, the chatbot's other secrets (research R4).
 
 ## Stages, in order
 
 | stage | runs | stops the run when |
 |---|---|---|
 | `Check graph step` | `utils.checkUpstreamBuildsSucceeded("GenerateGraphDatabase")`; sets `RELEASE` | the graph step has not succeeded |
-| `Preflight` | `deploy/release/embeddings.sh preflight "$RELEASE"` | the OpenAI key cannot be read from `CHATBOT_ENV_FILE`; the image cannot be pulled; too little disk; the bundle is already published, or the role cannot tell |
+| `Preflight` | `deploy/release/embeddings.sh preflight "$RELEASE"` | the image cannot be pulled; too little disk; the bundle is already published, or the role cannot tell |
 | `Build` | `deploy/release/embeddings.sh build "$RELEASE"` | the build fails, including a graph of another release |
 | `Check` | `deploy/release/embeddings.sh check "$RELEASE"` | any check of research R7 fails |
 | `Publish` | `deploy/release/embeddings.sh publish "$RELEASE"` | the check fails again, the key is taken, the write is refused, or the bundle is not then readable anonymously |
@@ -58,8 +56,7 @@ Archived, always: `embeddings-run/*.json` (the check report) and
 | `MODEL` | `openai/text-embedding-3-large` | the embedding model |
 | `NEO4J_URI` | `bolt://localhost:7687` | the graph, as seen from the host's network |
 | `MIN_FREE_GB` | `12` | free space `preflight` requires in `WORK` |
-| `NEO4J_USERNAME`, `NEO4J_PASSWORD` | from the credential | `build` only; passed by name, never as arguments |
-| `CHATBOT_ENV_FILE` | set by Jenkins on the job or folder | the server's chatbot `.env`; its `OPENAI_API_KEY` line only is read, by `preflight` (which refuses when the variable is unset, the file missing or unreadable, or the line absent or empty) and `build`, and passed to the container by name |
+| `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `OPENAI_API_KEY` | from the credentials | `build` only; passed by name, never as arguments |
 | `ACCEPT_DROP`, `ACCEPT_DROP_REASON` | the job's parameters | an accepted drop; passed to every call of the module by name |
 | `STARTED_BY` (or `BUILD_USER_ID`) | the build's causes | who started the run, recorded with an accepted drop |
 

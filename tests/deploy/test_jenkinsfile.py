@@ -106,11 +106,16 @@ def problems(text: str, contract: str) -> list[str]:
             out.append(f"a credential id that is not a literal: {found}")
         elif found.strip("'") not in listed:
             out.append(f"credential {found} is not in the contract")
+    used = {
+        found.strip("'") for found in re.findall(r"credentialsId:\s*('[^']+')", code)
+    }
+    for unused in sorted(listed - used):
+        out.append(f"credential {unused} is in the contract and not used")
 
-    # The OpenAI key is the script's to read, from CHATBOT_ENV_FILE (research R4):
-    # the Jenkinsfile names neither it nor the file.
-    if re.search(r"OPENAI_API_KEY|openai|\.env\b|env-file", code, re.I):
-        out.append("the OpenAI key or its file named: the script reads them")
+    # The OpenAI key is a credential holding only it (research R4): never a file
+    # of the chatbot's, which would hand the job its other secrets too.
+    if re.search(r"\.env\b|env-file|CHATBOT_ENV", code, re.I):
+        out.append("a .env file named: the OpenAI key is a credential")
 
     # Stages: the contract's, in its order.
     names = [name for name, _ in stages(code)]
@@ -198,7 +203,10 @@ def test_the_jenkinsfile_holds_to_its_rules(jenkinsfile: str, contract: str) -> 
 
 def test_the_contract_is_read(contract: str) -> None:
     """A parser that finds nothing would make every comparison pass."""
-    assert contract_credentials(contract) == {"neo4jUsernamePassword"}
+    assert contract_credentials(contract) == {
+        "neo4jUsernamePassword",
+        "openai-embeddings-api-key",
+    }
     assert contract_parameters(contract) == ["ACCEPT_DROP", "ACCEPT_DROP_REASON"]
     assert contract_stages(contract) == [
         "Check graph step",
@@ -250,7 +258,7 @@ BROKEN = [
     ),
     (
         "an unlisted credential",
-        "'neo4jUsernamePassword'",
+        "'openai-embeddings-api-key'",
         "'some-other-key'",
         "not in the contract",
     ),
@@ -261,12 +269,17 @@ BROKEN = [
         "not a literal",
     ),
     (
-        "the OpenAI key as a credential",
-        "passwordVariable: 'NEO4J_PASSWORD')",
-        "passwordVariable: 'NEO4J_PASSWORD'),\n"
-        "          string(credentialsId: 'neo4jUsernamePassword', variable: "
-        "'OPENAI_API_KEY')",
-        "the OpenAI key",
+        "the chatbot's .env",
+        "disableConcurrentBuilds()",
+        "disableConcurrentBuilds()\n    environment { CHATBOT_ENV_FILE = 'chatbot.env' }",
+        "a .env file named",
+    ),
+    (
+        "the OpenAI credential dropped",
+        ",\n          string(credentialsId: 'openai-embeddings-api-key', "
+        "variable: 'OPENAI_API_KEY')",
+        "",
+        "openai-embeddings-api-key is in the contract and not used",
     ),
     ("stages renamed", "stage('Check') {", "stage('Checks') {", "stages"),
     (
