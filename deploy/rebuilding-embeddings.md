@@ -10,14 +10,15 @@ one-off build.
 ## The release step
 
 `Jenkinsfile`, at the repository root, run by the release's Jenkins as one of the
-release's steps, after the graph database step. It takes no parameters: the release
-number comes from the job's folder, as for the other release steps. Its stages, each
-one run of `deploy/release/embeddings.sh`:
+release's steps, after the graph database step. The release number comes from the
+job's folder, as for the other release steps. Its only parameters are a person's
+acceptance of a checked drop (below), empty by default. Its stages, each one run of
+`deploy/release/embeddings.sh`:
 
 | stage | what it does | stops the run when |
 |---|---|---|
 | Check graph step | the graph database step succeeded for this release | it has not |
-| Preflight | pulls the chatbot image for this commit; checks the disk; asks S3 whether the bundle is published | no image; too little disk; already published, or S3 will not say |
+| Preflight | reads the OpenAI key from the server's chatbot `.env`; pulls the chatbot image for this commit; checks the disk; asks S3 whether the bundle is published | no key; no image; too little disk; already published, or S3 will not say |
 | Build | `embeddings_manager make`, in the image, from the server's graph | the build fails, or the graph is of another release |
 | Check | opens the bundle with the chatbot's own reader and checks it | a check fails (below) |
 | Publish | checks again, then uploads once, then reads it back anonymously | anything fails; a published bundle is never replaced |
@@ -54,8 +55,14 @@ and the OpenAI key. It is done at the switch, below.
 - **The graph**, reachable from the host's network at `bolt://localhost:7687`
   (`NEO4J_URI` overrides it), with the Jenkins credential `neo4jUsernamePassword`,
   the one the other release steps use.
-- **The OpenAI key**, as the Jenkins secret-text credential
-  `openai-embeddings-api-key`.
+- **The OpenAI key**, from the release server's existing chatbot `.env` file. Its
+  path is set in Jenkins, on the job or its folder, as the environment variable
+  `CHATBOT_ENV_FILE`; it is never written in this repository. The script reads only
+  that file's `OPENAI_API_KEY` line (a dotenv line; the last one wins), never echoes
+  it, and passes it to the container by name; the file itself, which holds other
+  secrets, is never mounted or handed to a container. The Jenkins user must be able
+  to read it. The preflight stops when the variable is unset, the file is missing or
+  unreadable, or the line is absent or empty.
 - **S3 write access through the server's own role**: no AWS key is held by Jenkins.
   The role needs, on the embeddings prefix, `s3:PutObject` and `s3:GetObject`, and
   `s3:ListBucket` for that prefix. Without `ListBucket`, S3 answers a missing key
@@ -67,6 +74,18 @@ and the OpenAI key. It is done at the switch, below.
 
 Replacing a published bundle is a person's decision, made by deleting it from S3
 first; the step has no option to overwrite.
+
+### Accepting a drop
+
+A collection with fewer than 95% of the previous release's documents fails the
+check. When a person has looked at the drop and judged it right, they run the step
+again with `ACCEPT_DROP` naming the collections (comma-separated, or `all`) and
+`ACCEPT_DROP_REASON` saying why. The finished bundle is reused, so nothing is paid
+for twice. The check then passes those collections, and its report records the
+counts, the reason and who started the run (`accepted_drop`, and a note per
+collection). An acceptance without a reason, or naming a collection the bundle does
+not have, stops the run at the preflight. It covers that run only: nothing is stored
+for the next.
 
 ## Moving a server to the new bundle
 

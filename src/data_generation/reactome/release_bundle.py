@@ -6,6 +6,15 @@ Run in the chatbot's image by `deploy/release/embeddings.sh` (spec 016):
     python -m data_generation.reactome.release_bundle check   <embedding-id> --report R
     python -m data_generation.reactome.release_bundle publish <embedding-id> --report R
 
+`check` and `publish` take a drop a person has accepted (research R13):
+`--accept-drop` names the collections, comma-separated, or `all`, and
+`--accept-drop-reason` says why; each defaults to the environment variable of
+the same name in capitals (`ACCEPT_DROP`, `ACCEPT_DROP_REASON`), which is how
+the release step passes them. Who started the run is `--started-by`, by default
+`STARTED_BY` or Jenkins' `BUILD_USER_ID`. An acceptance is refused, before
+anything is checked, without a reason or naming a collection the bundle does
+not have; it lives only in this run's arguments, so a later run never finds it.
+
 `<embedding-id>` is `<model org>/<model>/reactome/Release<N>`, as for
 `bin/embeddings_manager`, and the bundle is read from that path under the
 embeddings archive.
@@ -28,7 +37,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -114,6 +123,60 @@ def parse_embedding_id(embedding_id: str, archive: Path) -> Bundle:
     return Bundle(model=model, release=int(release), directory=archive / embedding_id)
 
 
+@dataclass(frozen=True)
+class AcceptedDrop:
+    """A drop a person looked at and accepted, for this run only (research R13)."""
+
+    collections: frozenset[str]
+    reason: str
+    started_by: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "collections": sorted(self.collections),
+            "reason": self.reason,
+            "started_by": self.started_by,
+        }
+
+
+def accepted_drop(
+    collections: str, reason: str, started_by: str, known: Iterable[str]
+) -> AcceptedDrop | None:
+    """The run's acceptance, None when it accepts nothing.
+
+    Raises ValueError for an acceptance without a reason, a reason with nothing
+    accepted (a parameter forgotten), or a collection the bundle does not have.
+    """
+    names = [name.strip() for name in collections.split(",") if name.strip()]
+    reason = reason.strip()
+    if not names:
+        if reason:
+            raise ValueError(
+                "A reason for accepting a drop was given, and no collection: set "
+                "ACCEPT_DROP to the collections, or clear ACCEPT_DROP_REASON."
+            )
+        return None
+    if not reason:
+        raise ValueError(
+            f"Accepting a drop in {', '.join(names)} needs a reason: set "
+            "ACCEPT_DROP_REASON to what the person who looked at it found."
+        )
+    known = sorted(known)
+    if names == ["all"]:
+        chosen = frozenset(known)
+    else:
+        unknown = sorted(set(names) - set(known))
+        if unknown:
+            raise ValueError(
+                f"ACCEPT_DROP names {', '.join(unknown)}, not a collection of this "
+                f"bundle ({', '.join(known)}), or `all`."
+            )
+        chosen = frozenset(names)
+    return AcceptedDrop(
+        collections=chosen, reason=reason, started_by=started_by.strip() or "unknown"
+    )
+
+
 @dataclass
 class Report:
     """What the check found. Written to the run's folder and archived."""
@@ -121,7 +184,8 @@ class Report:
     bundle: str
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    collections: dict[str, dict[str, int | None]] = field(default_factory=dict)
+    collections: dict[str, dict[str, int | bool | None]] = field(default_factory=dict)
+    accepted: AcceptedDrop | None = None
 
     def as_json(self) -> str:
         return json.dumps(
@@ -131,6 +195,7 @@ class Report:
                 "problems": self.problems,
                 "notes": self.notes,
                 "collections": self.collections,
+                "accepted_drop": self.accepted.as_dict() if self.accepted else None,
             },
             indent=2,
         )
@@ -325,21 +390,35 @@ def previous_counts(
 def compare_with_previous(
     counts: dict[str, int], previous: dict[str, int], report: Report
 ) -> None:
+    accepted = report.accepted
     for name, documents in counts.items():
         before = previous.get(name)
         report.collections.setdefault(name, {})["previous"] = before
         if before is None:
             report.notes.append(f"The previous bundle has no {name} collection.")
         elif documents < before * MINIMUM_SHARE_OF_PREVIOUS:
-            report.problems.append(
+            drop = (
                 f"The {name} collection has {documents} documents, fewer than "
-                f"{MINIMUM_SHARE_OF_PREVIOUS:.0%} of the previous release's {before}."
+                f"{MINIMUM_SHARE_OF_PREVIOUS:.0%} of the previous release's {before}"
             )
+            if accepted is not None and name in accepted.collections:
+                report.collections[name]["accepted"] = True
+                report.notes.append(
+                    f"{drop}: accepted by {accepted.started_by}, because: "
+                    f"{accepted.reason}"
+                )
+            else:
+                report.problems.append(f"{drop}.")
 
 
-def check(bundle: Bundle, anonymous: S3Client, bucket: str) -> Report:
-    """Every check of research R7."""
-    report = Report(bundle=bundle.embedding_id)
+def check(
+    bundle: Bundle,
+    anonymous: S3Client,
+    bucket: str,
+    accepted: AcceptedDrop | None = None,
+) -> Report:
+    """Every check of research R7, with the drops this run accepts passed."""
+    report = Report(bundle=bundle.embedding_id, accepted=accepted)
     counts = check_bundle(bundle, report)
     if counts and not report.problems:
         previous = previous_counts(bundle, anonymous, bucket, report)
@@ -480,14 +559,34 @@ def main(
     parser.add_argument("command", choices=("absent", "check", "publish"))
     parser.add_argument("embedding_id")
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--accept-drop", default=os.environ.get("ACCEPT_DROP", ""))
+    parser.add_argument(
+        "--accept-drop-reason", default=os.environ.get("ACCEPT_DROP_REASON", "")
+    )
+    parser.add_argument(
+        "--started-by",
+        default=os.environ.get("STARTED_BY") or os.environ.get("BUILD_USER_ID", ""),
+    )
     args = parser.parse_args(argv)
     bundle = parse_embedding_id(args.embedding_id, EM_ARCHIVE)
+    # Read first, for every command: `absent` runs in the preflight, so an
+    # acceptance without a reason stops the run before anything is paid for.
+    try:
+        accepted = accepted_drop(
+            args.accept_drop,
+            args.accept_drop_reason,
+            args.started_by,
+            (collection.name for collection in COLLECTIONS),
+        )
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
     signed, anonymous = clients()
 
     if args.command == "absent":
         return absent(bundle, signed, S3_BUCKET)
 
-    report = check(bundle, anonymous, S3_BUCKET)
+    report = check(bundle, anonymous, S3_BUCKET, accepted)
     with _written(report, args.report):
         if report.problems:
             return 1

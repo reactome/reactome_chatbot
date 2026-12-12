@@ -8,13 +8,19 @@
 # for the commit this script is checked out at, so the bundle is built and
 # checked by the code that will read it. The host needs Docker and nothing else.
 #
-#   preflight  the image can be pulled; enough disk; the bundle is not published
+#   preflight  the OpenAI key can be read; the image can be pulled; enough disk;
+#              the bundle is not published
 #   build      `embeddings_manager make`, or reuse this release's finished bundle
 #   check      the checks of research R7, reported to $WORK/check-Release<N>.json
 #   publish    the same checks, then one conditional upload with the server's role
 #
 # Secrets (NEO4J_USERNAME, NEO4J_PASSWORD, OPENAI_API_KEY) reach the container by
-# name, never as arguments, which every process on the host can read.
+# name, never as arguments, which every process on the host can read. The OpenAI
+# key is read from the release server's chatbot .env file, whose path Jenkins
+# sets as CHATBOT_ENV_FILE: its OPENAI_API_KEY line only, never the whole file,
+# which holds other secrets. Never run this with `set -x`. So do an
+# accepted drop (ACCEPT_DROP, ACCEPT_DROP_REASON) and who started the run
+# (STARTED_BY), which are free text.
 set -euo pipefail
 
 usage() {
@@ -64,8 +70,50 @@ run_image() {
         --entrypoint sh "$IMAGE" -c 'umask 0000 && exec "$@"' sh "$@"
 }
 
+# A drop a person accepted (ACCEPT_DROP, ACCEPT_DROP_REASON) and who started
+# the run (STARTED_BY, or BUILD_USER_ID) go to the module by name, for every
+# command: `absent` in the preflight refuses an acceptance without a reason
+# before anything is built (research R13).
 module() {
-    run_image -- python -m data_generation.reactome.release_bundle "$@"
+    run_image -e ACCEPT_DROP -e ACCEPT_DROP_REASON -e STARTED_BY -e BUILD_USER_ID -- \
+        python -m data_generation.reactome.release_bundle "$@"
+}
+
+refuse() {
+    echo "$*" >&2
+    exit 1
+}
+
+# OPENAI_API_KEY from the one line of $CHATBOT_ENV_FILE that sets it, exported
+# for `run_image -e OPENAI_API_KEY`. A dotenv line: KEY=value, `export ` allowed,
+# the value in single or double quotes or bare (a bare value ends at " #"); the
+# last such line wins, as in dotenv. Read with the shell's builtins only, so the
+# value is never an argument of any process, and never printed.
+read_openai_key() {
+    local file=${CHATBOT_ENV_FILE:-}
+    [ -n "$file" ] || refuse "CHATBOT_ENV_FILE is not set: Jenkins sets it, on the" \
+        "job or its folder, to the release server's chatbot .env file, which holds" \
+        "the OpenAI key (spec 016, research R4)."
+    [ -f "$file" ] || refuse "CHATBOT_ENV_FILE names no file: $file"
+    [ -r "$file" ] || refuse "CHATBOT_ENV_FILE cannot be read by this user: $file"
+    local line value="" found=""
+    local pattern='^[[:space:]]*(export[[:space:]]+)?OPENAI_API_KEY[[:space:]]*=[[:space:]]*(.*)$'
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ $line =~ $pattern ]]; then
+            found=1
+            value=${BASH_REMATCH[2]}
+        fi
+    done <"$file"
+    [ -n "$found" ] || refuse "$file has no OPENAI_API_KEY line."
+    if [[ $value =~ ^\"([^\"]*)\" ]] || [[ $value =~ ^\'([^\']*)\' ]]; then
+        value=${BASH_REMATCH[1]}
+    else
+        value=${value%%[[:space:]]#*}
+        value=${value%"${value##*[![:space:]]}"}
+    fi
+    [ -n "$value" ] || refuse "The OPENAI_API_KEY line of $file is empty."
+    OPENAI_API_KEY=$value
+    export OPENAI_API_KEY
 }
 
 prepare_work() {
@@ -74,6 +122,9 @@ prepare_work() {
 
 preflight() {
     prepare_work
+    # Before anything is pulled: a key that cannot be read stops the run here,
+    # not after an hour of building.
+    read_openai_key
     if ! docker pull --quiet "$IMAGE"; then
         echo "No image $IMAGE. The step runs the image of its own commit: is the" \
             "commit on main, and did CI push its image?" >&2
@@ -103,8 +154,9 @@ build() {
         echo "$BUNDLE is already built in $WORK: reused, not rebuilt."
         return
     fi
+    read_openai_key
     local name
-    for name in NEO4J_USERNAME NEO4J_PASSWORD OPENAI_API_KEY; do
+    for name in NEO4J_USERNAME NEO4J_PASSWORD; do
         if [ -z "${!name:-}" ]; then
             echo "$name is not set: the build needs it from its Jenkins credential." >&2
             exit 1
