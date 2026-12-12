@@ -60,7 +60,7 @@ Use the `vault operator unseal` command with unseal keys (repeatedly for the
 
 ## What is Vault?
 
-[Hashicorp Vault](https://developer.hashicorp.com/vault) is a secrets manager
+[HashiCorp Vault](https://developer.hashicorp.com/vault) is a secrets manager
 for protecting sensitive information such as
 - authentication tokens,
 - API keys, and

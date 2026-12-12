@@ -98,7 +98,7 @@ reactome_field_info: dict[str, list[AttributeInfo]] = {
         AttributeInfo(
             name="input_id",
             description="The Reactome Identifier (ID) for each input.\
-                Given that a single input can be involved in various reactionss, this ID may repeat across multiple rows, each associated with a different reaction.\
+                Given that a single input can be involved in various reactions, this ID may repeat across multiple rows, each associated with a different reaction.\
                 This ID allows for the specific identification and exploration of each input's details within the Reactome Database.",
             type="string",
         ),
@@ -112,7 +112,7 @@ reactome_field_info: dict[str, list[AttributeInfo]] = {
         AttributeInfo(
             name="output_id",
             description=" A Reactome Identifier unique to each output of a reaction.\
-                Given that a single input can be involved in various reactionss, this ID may repeat across multiple rows, each associated with a different reaction.\
+                Given that a single input can be involved in various reactions, this ID may repeat across multiple rows, each associated with a different reaction.\
                 This ID allows for the specific identification and exploration of each output's details within the Reactome Database.",
             type="string",
         ),

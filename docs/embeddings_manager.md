@@ -77,7 +77,7 @@ alliance:       ...
 - Reactome Dockerized Graph database from DockerHub: [reactome/graphdb](https://hub.docker.com/r/reactome/graphdb)
     + Be sure to note the Release# in use.
 
-#### OpenAi generation (remote):
+#### OpenAI generation (remote):
 ```sh
 ./bin/embeddings_manager make openai/text-embedding-3-large/reactome/<Release#> --openai-key <your-key>
 ```
