@@ -180,10 +180,18 @@ invalidates them.
 folder in December 2026), fetched at a stated commit inside a container (a shallow
 clone by the `alpine/git` image, or the website's own content image), and loaded by a
 new MDX loader beside `html_loader.py`: the front matter's title, the page split at
-its second-level headings, each section a document with the page title, the heading,
+its headings of levels 2 to 4 (as built in T024: the guide uses all three), each section a document with the page title, the heading,
 and the page's address on the site (`/documentation/userguide/<page>#<heading>`).
 MDX components the guide uses (figures, callouts) are reduced to their text; images
 to their alt text.
+
+As built (T024): the guide's index page, `documentation/userguide.mdx`, served at
+`/documentation/userguide`, is read too, and every page it links to must be present.
+A section's anchor is the website's (`src/utils/addAnchorIds.ts`): the heading text
+with whitespace as underscores, unless the page's own table of contents links to it
+in MediaWiki's encoding or by a fragment only the link's text matches; a heading
+whose anchor is taken has none, and the heading at the very top of a page, which
+the site removes (`stripFirstH`), is addressed by the page alone.
 
 **Why**: the bundle in use was built on 18 September 2026 from ten HTML pages of the
 old site, snapshotted on 14 September, before the guide was rewritten. The new site
