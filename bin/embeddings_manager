@@ -98,6 +98,9 @@ def make(
         os.environ["OPENAI_API_KEY"] = openai_key
     if hf_key:
         os.environ["HUGGINGFACEHUB_API_TOKEN"] = hf_key
+    # The User Guide's own: no other generator takes them.
+    guide_dir = kwargs.pop("guide_dir", None)
+    website_commit = kwargs.pop("website_commit", None)
     if embedding.db == "reactome":
         # The three-collection bundle. Plant Reactome keeps the old path below,
         # unchanged: it embeds the CSVs its own export script writes.
@@ -110,7 +113,11 @@ def make(
         generate_alliance_embeddings(str(embedding_path), hf_model=embedding.model, **kwargs)
     elif embedding.db == "userguide":
         generate_userguide_embeddings(
-            str(embedding_path), hf_model=embedding.model, **kwargs
+            str(embedding_path),
+            hf_model=embedding.model,
+            guide_dir=guide_dir,
+            website_commit=website_commit,
+            **kwargs,
         )
     else:
         raise NotImplementedError(f"db: {embedding.db}")
@@ -286,6 +293,16 @@ def build_parser() -> ArgumentParser:
         "--force",
         action="store_true",
         help="Force regeneration of CSV files"
+    )
+    make_parser.add_argument(
+        "--guide-dir",
+        help="userguide: the guide's MDX pages (userguide.mdx and userguide/), "
+             "copied from the website repository's content/documentation folder",
+    )
+    make_parser.add_argument(
+        "--website-commit",
+        help="userguide: the full website commit the guide was copied at; "
+             "recorded in the bundle's manifest",
     )
     make_parser.add_argument(
         "--disease-variant-tsv",

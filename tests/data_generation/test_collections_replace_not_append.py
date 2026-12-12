@@ -106,17 +106,18 @@ def test_alliance_reads_from_the_directory_it_is_given(tmp_path: Path) -> None:
 
 
 def test_userguide_does_not_gate_the_removal_on_force() -> None:
-    """Source-level, because generating it fetches pages over the network.
+    """Source-level here; the behaviour is held by a real rebuild in
+    `test_userguide_bundle.py::test_a_rebuild_replaces_the_store`.
 
-    `force` means re-fetch the HTML, not "rebuild the collection"; gating the
-    removal on it meant an ordinary rebuild appended.
+    The guide is built from its MDX source since spec 016 (T025), in
+    `userguide/bundle.py`, and its store is removed before every build: there
+    is no `force` to gate it on.
     """
     source = (
-        Path(__file__).resolve().parents[2]
-        / "src/data_generation/userguide/__init__.py"
+        Path(__file__).resolve().parents[2] / "src/data_generation/userguide/bundle.py"
     ).read_text()
-    assert "if force and chroma_dir.exists():" not in source
-    assert "if chroma_dir.exists():" in source
+    assert "if force" not in source
+    assert "if persist.exists():\n        shutil.rmtree(persist)" in source
 
 
 def test_every_generator_is_covered_here(tmp_path: Path, request: Any) -> None:

@@ -15,9 +15,11 @@ the release step passes them. Who started the run is `--started-by`, by default
 anything is checked, without a reason or naming a collection the bundle does
 not have; it lives only in this run's arguments, so a later run never finds it.
 
-`<embedding-id>` is `<model org>/<model>/reactome/Release<N>`, as for
-`bin/embeddings_manager`, and the bundle is read from that path under the
-embeddings archive.
+`<embedding-id>` is `<model org>/<model>/<kind>/Release<N>`, as for
+`bin/embeddings_manager`, where `<kind>` is `reactome` or `userguide`, and the
+bundle is read from that path under the embeddings archive. The User Guide
+bundle (spec 016, T025) is checked the same way, against its own manifest:
+one collection, `sections`, and the website commit it was built from.
 
 `check` opens the bundle with the readers the chatbot uses -- the manifest
 reader, `collection_layouts`, Chroma with `chroma_settings()`, and
@@ -53,12 +55,13 @@ from chromadb.api.shared_system_client import SharedSystemClient
 from langchain_chroma import Chroma
 
 from data_generation.reactome.collection_definitions import COLLECTIONS
+from data_generation.userguide import bundle as userguide_bundle
 from retrievers.csv_chroma import (
     chroma_settings,
     collection_layouts,
     load_keyword_documents,
 )
-from util.bundle_manifest import MANIFEST, read_manifest
+from util.bundle_manifest import INCOMPLETE, MANIFEST, read_manifest
 from util.embedding_environment import EM_ARCHIVE, S3_BUCKET, S3_PREFIX
 
 #: A collection with fewer than this share of the previous release's documents
@@ -70,7 +73,13 @@ MINIMUM_SHARE_OF_PREVIOUS = 0.95
 #: request (boto3's managed upload does not pass If-None-Match).
 SINGLE_UPLOAD_LIMIT = 5 * 1024**3
 
-_EMBEDDING_ID = re.compile(r"([^/]+/[^/]+)/(reactome)/(Release(\d+))")
+_EMBEDDING_ID = re.compile(r"([^/]+/[^/]+)/(reactome|userguide)/(Release(\d+))")
+
+#: Each kind of bundle the step builds, and its collections.
+KIND_COLLECTIONS: dict[str, tuple[str, ...]] = {
+    "reactome": tuple(collection.name for collection in COLLECTIONS),
+    "userguide": (userguide_bundle.COLLECTION,),
+}
 
 
 class S3Client(Protocol):
@@ -91,15 +100,16 @@ class S3Client(Protocol):
 
 @dataclass(frozen=True)
 class Bundle:
-    """One Reactome bundle: its id, its directory and its S3 key."""
+    """One bundle the step builds: its id, its directory and its S3 key."""
 
     model: str
     release: int
     directory: Path
+    kind: str = "reactome"
 
     @property
     def embedding_id(self) -> str:
-        return f"{self.model}/reactome/Release{self.release}"
+        return f"{self.model}/{self.kind}/Release{self.release}"
 
     @property
     def key(self) -> str:
@@ -108,7 +118,7 @@ class Bundle:
     def previous_key(self) -> str:
         return str(
             S3_PREFIX
-            / PurePosixPath(self.model, "reactome", f"Release{self.release - 1}")
+            / PurePosixPath(self.model, self.kind, f"Release{self.release - 1}")
         )
 
 
@@ -116,11 +126,14 @@ def parse_embedding_id(embedding_id: str, archive: Path) -> Bundle:
     match = _EMBEDDING_ID.fullmatch(embedding_id)
     if match is None:
         raise SystemExit(
-            f"{embedding_id!r} is not <org>/<model>/reactome/Release<N>: only the "
-            "Reactome bundle is built by the release step."
+            f"{embedding_id!r} is not <org>/<model>/<kind>/Release<N> with <kind> "
+            f"one of {', '.join(KIND_COLLECTIONS)}: the bundles the release step "
+            "builds."
         )
-    model, _, _, release = match.groups()
-    return Bundle(model=model, release=int(release), directory=archive / embedding_id)
+    model, kind, _, release = match.groups()
+    return Bundle(
+        model=model, release=int(release), directory=archive / embedding_id, kind=kind
+    )
 
 
 @dataclass(frozen=True)
@@ -223,6 +236,107 @@ def chromadb_problem(version: str) -> str | None:
 # --- the bundle on disk ----------------------------------------------------
 
 
+def _check_names(recorded: dict[str, Any], bundle: Bundle, report: Report) -> None:
+    """The manifest's release and model are the ones the bundle is named for."""
+    if recorded.get("release") != bundle.release:
+        report.problems.append(
+            f"The manifest says release {recorded.get('release')}, and the bundle is "
+            f"named for {bundle.release}."
+        )
+    if recorded.get("embedding_model") != bundle.model:
+        report.problems.append(
+            f"The manifest says model {recorded.get('embedding_model')}, and the "
+            f"bundle is named for {bundle.model}."
+        )
+
+
+def _count_store(directory: Path) -> int:
+    """The documents in a store, opened as the chatbot opens it."""
+    try:
+        store = Chroma(
+            persist_directory=str(directory), client_settings=chroma_settings()
+        )
+        return store._collection.count()
+    finally:
+        SharedSystemClient.clear_system_cache()
+
+
+def check_userguide_bundle(bundle: Bundle, report: Report) -> dict[str, int]:
+    """The User Guide bundle's own checks, against its manifest (T025)."""
+    directory = bundle.directory
+    if (directory / INCOMPLETE).exists():
+        report.problems.append(
+            f"{directory} did not finish building. Rebuild it before using it."
+        )
+        return {}
+    try:
+        recorded = json.loads((directory / MANIFEST).read_text())
+    except FileNotFoundError:
+        report.problems.append(f"{directory} has no {MANIFEST}.")
+        return {}
+    except ValueError as error:
+        report.problems.append(f"{directory / MANIFEST} is not JSON: {error}")
+        return {}
+    if not isinstance(recorded, dict):
+        report.problems.append(f"{directory / MANIFEST} is not a mapping.")
+        return {}
+    version = recorded.get("schema_version")
+    if (
+        version != userguide_bundle.SCHEMA_VERSION
+        or recorded.get("kind") != "userguide"
+    ):
+        report.problems.append(
+            f"{directory / MANIFEST} is not a User Guide manifest of schema "
+            f"{userguide_bundle.SCHEMA_VERSION} (kind {recorded.get('kind')!r}, "
+            f"schema {version!r}). Rebuild the bundle with make."
+        )
+        return {}
+    _check_names(recorded, bundle, report)
+    source = recorded.get("source")
+    if not isinstance(source, dict):
+        source = {}
+    commit = source.get("commit")
+    if not isinstance(commit, str) or not userguide_bundle.is_commit(commit):
+        report.problems.append(
+            "The manifest names no website commit the guide was built from."
+        )
+    else:
+        report.notes.append(
+            f"Built from {source.get('repository')} at {commit}, "
+            f"{len(source.get('pages') or [])} pages."
+        )
+
+    name = userguide_bundle.COLLECTION
+    collections = recorded.get("collections")
+    if not isinstance(collections, dict):
+        collections = {}
+    listed = sorted(collections)
+    if listed != [name]:
+        report.problems.append(
+            f"The manifest lists {', '.join(listed) or 'nothing'}; the collection "
+            f"is {name}."
+        )
+        return {}
+    if not (directory / name / "chroma.sqlite3").is_file():
+        report.problems.append(f"{directory / name} holds no store.")
+        return {}
+    documents = (
+        collections[name].get("documents")
+        if isinstance(collections[name], dict)
+        else None
+    )
+    stored = _count_store(directory / name)
+    report.collections[name] = {"manifest": documents, "store": stored}
+    if stored == 0:
+        report.problems.append(f"The {name} collection is empty.")
+    if stored != documents:
+        report.problems.append(
+            f"The {name} store holds {stored} documents; its manifest says "
+            f"{documents}."
+        )
+    return {name: stored}
+
+
 def check_bundle(bundle: Bundle, report: Report) -> dict[str, int]:
     """The bundle's own checks. Returns each collection's documents, as stored."""
     problem = chromadb_problem(chromadb.__version__)
@@ -231,6 +345,11 @@ def check_bundle(bundle: Bundle, report: Report) -> dict[str, int]:
         return {}
 
     directory = bundle.directory
+    if bundle.kind == "userguide":
+        if not directory.is_dir():
+            report.problems.append(f"{directory} does not exist.")
+            return {}
+        return check_userguide_bundle(bundle, report)
     if not directory.is_dir():
         report.problems.append(f"{directory} does not exist.")
         return {}
@@ -244,16 +363,7 @@ def check_bundle(bundle: Bundle, report: Report) -> dict[str, int]:
         return {}
 
     recorded = json.loads((directory / MANIFEST).read_text())
-    if recorded.get("release") != bundle.release:
-        report.problems.append(
-            f"The manifest says release {recorded.get('release')}, and the bundle is "
-            f"named for {bundle.release}."
-        )
-    if recorded.get("embedding_model") != bundle.model:
-        report.problems.append(
-            f"The manifest says model {recorded.get('embedding_model')}, and the "
-            f"bundle is named for {bundle.model}."
-        )
+    _check_names(recorded, bundle, report)
 
     expected = [collection.name for collection in COLLECTIONS]
     listed = [collection.name for collection in manifest.collections]
@@ -273,14 +383,7 @@ def check_bundle(bundle: Bundle, report: Report) -> dict[str, int]:
     counts: dict[str, int] = {}
     for name, layout in layouts.items():
         documents = recorded["collections"][name]["documents"]
-        try:
-            store = Chroma(
-                persist_directory=str(directory / name),
-                client_settings=chroma_settings(),
-            )
-            stored = store._collection.count()
-        finally:
-            SharedSystemClient.clear_system_cache()
+        stored = _count_store(directory / name)
         try:
             keyword = len(
                 load_keyword_documents(
@@ -571,12 +674,14 @@ def main(
     bundle = parse_embedding_id(args.embedding_id, EM_ARCHIVE)
     # Read first, for every command: `absent` runs in the preflight, so an
     # acceptance without a reason stops the run before anything is paid for.
+    # One acceptance serves the run's two bundles, so a name is checked
+    # against both; each bundle's check uses the names that are its own.
     try:
         accepted = accepted_drop(
             args.accept_drop,
             args.accept_drop_reason,
             args.started_by,
-            (collection.name for collection in COLLECTIONS),
+            (name for names in KIND_COLLECTIONS.values() for name in names),
         )
     except ValueError as error:
         print(error, file=sys.stderr)
