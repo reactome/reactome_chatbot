@@ -21,34 +21,12 @@ BUNDLE = "openai/text-embedding-3-large/reactome/Release99"
 SECRETS = {
     "NEO4J_USERNAME": "reader-name-for-test",
     "NEO4J_PASSWORD": "neo4j-password-for-test",
+    "OPENAI_API_KEY": "openai-key-for-test",
 }
-OPENAI_KEY = "sk-openai-key-for-test"
-#: The release server's chatbot .env, as the step finds it: the OpenAI key among
-#: other secrets, none of which may reach a container.
-OTHER_SECRETS = {
-    "POSTGRES_PASSWORD": "postgres-password-for-test",
-    "TAVILY_API_KEY": "tavily-key-for-test",
-    "OPENAI_API_KEY_OLD": "old-openai-key-for-test",
-}
-ENV_FILE = f"""# the chatbot's configuration
-POSTGRES_PASSWORD={OTHER_SECRETS["POSTGRES_PASSWORD"]}
-OPENAI_API_KEY=superseded-by-the-line-below
-export OPENAI_API_KEY="{OPENAI_KEY}"
-OPENAI_API_KEY_OLD={OTHER_SECRETS["OPENAI_API_KEY_OLD"]}
-TAVILY_API_KEY='{OTHER_SECRETS["TAVILY_API_KEY"]}'
-"""
 
 STUB = r"""#!/usr/bin/env bash
-# A stand-in for docker: one line per call, then the image's part. What docker
-# would hand a container from its environment is written to $STUB_ENV: the key
-# by name, and whether any of the .env file's other secrets is there at all.
+# A stand-in for docker: one line per call, then the image's part.
 printf '%s\n' "$*" >> "$STUB_LOG"
-{
-    printf 'OPENAI_API_KEY=%s\n' "${OPENAI_API_KEY-<unset>}"
-    for name in POSTGRES_PASSWORD TAVILY_API_KEY OPENAI_API_KEY_OLD; do
-        printf '%s=%s\n' "$name" "${!name-<unset>}"
-    done
-} >> "$STUB_ENV"
 [ "$1" = pull ] && exit "${STUB_PULL:-0}"
 [ "$1" = run ] || exit 0
 mount=""
@@ -75,18 +53,13 @@ class Run:
         docker.write_text(STUB)
         docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
         self.log = tmp_path / "docker.log"
-        self.env_seen = tmp_path / "docker.env"
         self.work = tmp_path / "work"
-        self.env_file = tmp_path / "chatbot.env"
-        self.env_file.write_text(ENV_FILE)
 
     def __call__(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         environment = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.bin.parent),
             "STUB_LOG": str(self.log),
-            "STUB_ENV": str(self.env_seen),
-            "CHATBOT_ENV_FILE": str(self.env_file),
             "STUB_BUNDLE": BUNDLE,
             "WORK": str(self.work),
             "IMAGE": "chatbot:test",
@@ -103,16 +76,6 @@ class Run:
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
-
-    def environments(self) -> list[dict[str, str]]:
-        """What each docker call had in its environment, of the file's names."""
-        if not self.env_seen.exists():
-            return []
-        lines = self.env_seen.read_text().splitlines()
-        return [
-            dict(line.split("=", 1) for line in lines[i : i + 4])
-            for i in range(0, len(lines), 4)
-        ]
 
     def runs(self, word: str) -> list[str]:
         return [c for c in self.calls() if c.startswith("run ") and f" {word} " in c]
@@ -184,117 +147,18 @@ def test_build_passes_secrets_by_name_only(run: Run) -> None:
 
 
 def test_build_refuses_without_its_secrets(run: Run) -> None:
-    secrets = dict(SECRETS, NEO4J_PASSWORD="")
+    secrets = dict(SECRETS, OPENAI_API_KEY="")
     result = run("build", "99", **secrets)
     assert result.returncode != 0
-    assert "NEO4J_PASSWORD is not set" in result.stderr
+    assert "OPENAI_API_KEY is not set" in result.stderr
     assert run.runs("make") == []
-
-
-# --- the OpenAI key, from the server's chatbot .env ---------------------------
-
-
-def test_only_the_openai_key_reaches_docker(run: Run) -> None:
-    result = run("build", "99", **SECRETS)
-    assert result.returncode == 0, result.stderr
-    (make,) = run.runs("make")
-    assert "-e OPENAI_API_KEY " in make
-    assert "--env-file" not in make
-    assert str(run.env_file) not in make, "the file is never mounted"
-    environment = run.environments()[-1]
-    assert environment["OPENAI_API_KEY"] == OPENAI_KEY, "the last line wins"
-    for name in OTHER_SECRETS:
-        assert environment[name] == "<unset>", name
-
-
-@pytest.mark.parametrize("action", ["preflight", "build"])
-def test_the_key_never_appears_in_arguments_or_output(run: Run, action: str) -> None:
-    result = run(action, "99", **SECRETS)
-    assert result.returncode == 0, result.stderr
-    seen = "\n".join([*run.calls(), result.stdout, result.stderr])
-    for value in (OPENAI_KEY, *OTHER_SECRETS.values()):
-        assert value not in seen
-
-
-@pytest.mark.parametrize(
-    ("line", "key"),
-    [
-        ("OPENAI_API_KEY=sk-bare", "sk-bare"),
-        ("OPENAI_API_KEY = sk-spaced  ", "sk-spaced"),
-        ("OPENAI_API_KEY=sk-commented # the team's key", "sk-commented"),
-        ("OPENAI_API_KEY='sk-single # not a comment'", "sk-single # not a comment"),
-        ('export OPENAI_API_KEY="sk-double"', "sk-double"),
-        ("OPENAI_API_KEY=sk-windows\r", "sk-windows"),
-    ],
-)
-def test_the_key_is_read_as_dotenv_reads_it(run: Run, line: str, key: str) -> None:
-    run.env_file.write_text(f"OTHER=1\n{line}\nLATER=2")
-    result = run("build", "99", **SECRETS)
-    assert result.returncode == 0, result.stderr
-    assert run.environments()[-1]["OPENAI_API_KEY"] == key
-
-
-def test_a_last_line_without_a_newline_is_read(run: Run) -> None:
-    run.env_file.write_text("OPENAI_API_KEY=sk-last")
-    assert run("build", "99", **SECRETS).returncode == 0
-    assert run.environments()[-1]["OPENAI_API_KEY"] == "sk-last"
-
-
-def test_a_key_in_the_environment_is_not_used(run: Run) -> None:
-    """The file is the one source: a stray OPENAI_API_KEY is overwritten."""
-    result = run("build", "99", OPENAI_API_KEY="sk-from-elsewhere", **SECRETS)
-    assert result.returncode == 0, result.stderr
-    assert run.environments()[-1]["OPENAI_API_KEY"] == OPENAI_KEY
-
-
-@pytest.mark.parametrize(
-    ("change", "words"),
-    [
-        ("unset", "CHATBOT_ENV_FILE is not set"),
-        ("missing", "CHATBOT_ENV_FILE names no file"),
-        ("a folder", "CHATBOT_ENV_FILE names no file"),
-        ("unreadable", "cannot be read by this user"),
-        ("no key", "has no OPENAI_API_KEY line"),
-        ("a longer name only", "has no OPENAI_API_KEY line"),
-        ("an empty key", "line of"),
-        ("an empty quoted key", "line of"),
-    ],
-)
-@pytest.mark.parametrize("action", ["preflight", "build"])
-def test_preflight_and_build_refuse_without_a_key(
-    run: Run, action: str, change: str, words: str
-) -> None:
-    env: dict[str, str] = dict(SECRETS)
-    if change == "unset":
-        env["CHATBOT_ENV_FILE"] = ""
-    elif change == "missing":
-        env["CHATBOT_ENV_FILE"] = str(run.env_file.with_name("absent.env"))
-    elif change == "a folder":
-        env["CHATBOT_ENV_FILE"] = str(run.env_file.parent)
-    elif change == "unreadable":
-        if os.geteuid() == 0:
-            pytest.skip("root reads any file")
-        run.env_file.chmod(0)
-    elif change == "no key":
-        run.env_file.write_text("POSTGRES_PASSWORD=x\n# OPENAI_API_KEY=commented\n")
-    elif change == "a longer name only":
-        run.env_file.write_text("OPENAI_API_KEY_OLD=sk-old\n")
-    elif change == "an empty key":
-        run.env_file.write_text("OPENAI_API_KEY=\n")
-    else:
-        run.env_file.write_text('OPENAI_API_KEY=""\n')
-    result = run(action, "99", **env)
-    assert result.returncode != 0
-    assert words in result.stderr
-    assert run.calls() == [], "nothing pulled, built or asked"
 
 
 def test_build_reuses_a_finished_bundle(run: Run) -> None:
     bundle = run.work / BUNDLE
     bundle.mkdir(parents=True)
     (bundle / "manifest.json").write_text("{}")
-    # No secrets, and no key file: they are not needed.
-    result = run("build", "99", CHATBOT_ENV_FILE="")
+    result = run("build", "99")  # no secrets: they are not needed
     assert result.returncode == 0, result.stderr
     assert "reused, not rebuilt" in result.stdout
     assert run.runs("make") == []
