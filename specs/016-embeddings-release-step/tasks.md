@@ -63,8 +63,8 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 
 - [x] T013 [US4] The switch and rollback on a server, written in
   `deploy/rebuilding-embeddings.md` (research R10) (#335)
-- [ ] T014 [server] Dev: install release N's bundle, capture `retrieval_baseline`
-  before and after, compare, restart, answer sweep; keep the old bundle for rollback
+- [ ] T014 [server] Dev: install release N's bundles, restart, answer sweep; keep the
+  old bundles for rollback (the retrieval comparison is the step's now, T027)
 - [ ] T015 [server] Production: the same after dev is accepted
 - [ ] T016 [server] Retire an old bundle from a server once the new one is settled
 
@@ -83,7 +83,42 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
 - [ ] T021 [owner] The first real run; record the bundle's sizes and the time taken
   in research R9, and revise `MIN_FREE_GB` if needed
 
+## Phase 8: Amendment of 2026-12-12 (Stories 5 and 6, FR-012 to FR-017)
+
+- [x] T022 The amended spec, research R11–R13 and these tasks (#336)
+- [ ] T023 [US2] Accepting a drop: `release_bundle check` and `publish` take the
+  accepted collections and a reason (research R13); the report records the counts,
+  the reason and the run's starter; no reason, or a collection not in the bundle, is
+  refused; `Jenkinsfile` parameters `ACCEPT_DROP` and `ACCEPT_DROP_REASON` passed to
+  `deploy/release/embeddings.sh` by name; tests in `tests/data_generation/test_release_bundle.py`
+  and `tests/deploy/`
+- [ ] T024 [US5] `src/data_generation/userguide/mdx_loader.py`: front matter title,
+  sections at second-level headings, each with the page title, heading and site
+  address; components reduced to text, images to alt text (research R11); tests from
+  a small fixture folder of MDX pages
+- [ ] T025 [US5] `embeddings_manager make` for `userguide/Release<N>` from a guide
+  folder and a website commit, recorded in the manifest; `release_bundle check`
+  extended to the User Guide bundle's collection; tests with fake embeddings
+- [ ] T026 [US5] `deploy/release/embeddings.sh`: fetch the guide at `WEBSITE_COMMIT`
+  (default: the website's main, resolved once and recorded) in a container; build,
+  check and publish both bundles, each only if not yet published; the disk check
+  counts both (FR-017); `Jenkinsfile` parameter `WEBSITE_COMMIT`; tests
+- [ ] T027 [US6] The comparison: `embeddings.sh compare` fetches the previous
+  bundles anonymously, runs `bin/retrieval_baseline capture` for previous and new and
+  `compare`, writes the summary; a `Compare` stage between `Check` and `Publish` that
+  marks the run unstable over the threshold; archived; tests with stubbed retrievers
+  and S3 (research R12)
+- [ ] T028 FR-016: a test in `tests/deploy/` refusing `python`, `pip`, `aws`, `node`,
+  `java` or `R` called on the host by `Jenkinsfile` or `deploy/release/embeddings.sh`,
+  seen failing on a planted call
+- [ ] T029 `deploy/rebuilding-embeddings.md`: both bundles, accepting a drop, reading
+  the comparison, the switch without its own comparison
+- [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
+  hand from the release server's copy, so release 99's comparison has a previous bundle
+
 ## Dependencies
 
 T002 and T003 before T004–T009. T004 before T006 (publish runs the check). T008 before
 T010 (the Jenkinsfile runs the script). T017–T020 before T021. T021 before T014.
+T023–T029 after T022; T024 before T025 before T026; T026 before T027. T030 before
+release 99's first real run (T021).
