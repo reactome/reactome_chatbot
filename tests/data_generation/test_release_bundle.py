@@ -246,9 +246,14 @@ def test_the_check_refuses_before_opening_with_chromadb_1(
     assert report.collections == {}, "nothing was opened"
 
 
-def test_only_reactome_bundles_are_accepted(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        rb.parse_embedding_id(f"{MODEL}/userguide/Release95", tmp_path)
+def test_only_the_bundles_the_step_builds_are_accepted(tmp_path: Path) -> None:
+    bundle = rb.parse_embedding_id(f"{MODEL}/userguide/Release95", tmp_path)
+    assert bundle.kind == "userguide"
+    assert bundle.key.endswith("/userguide/Release95")
+    assert bundle.previous_key().endswith("/userguide/Release94")
+    for other in ("uniprot", "alliance", "plantreactome"):
+        with pytest.raises(SystemExit):
+            rb.parse_embedding_id(f"{MODEL}/{other}/Release95", tmp_path)
 
 
 # --- against the previous release --------------------------------------------

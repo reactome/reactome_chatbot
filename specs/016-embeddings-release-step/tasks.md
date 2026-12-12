@@ -103,9 +103,9 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   makes it; components reduced to text, images to alt text; every page the guide's
   index links to must be there (research R11); tests from a small fixture folder of
   MDX pages (#338)
-- [ ] T025 [US5] `embeddings_manager make` for `userguide/Release<N>` from a guide
+- [x] T025 [US5] `embeddings_manager make` for `userguide/Release<N>` from a guide
   folder and a website commit, recorded in the manifest; `release_bundle check`
-  extended to the User Guide bundle's collection; tests with fake embeddings
+  extended to the User Guide bundle's collection; tests with fake embeddings (#340)
 - [ ] T026 [US5] `deploy/release/embeddings.sh`: fetch the guide at `WEBSITE_COMMIT`
   (default: the website's main, resolved once and recorded) in a container; build,
   check and publish both bundles, each only if not yet published; the disk check
