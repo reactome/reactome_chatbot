@@ -20,6 +20,7 @@ environment by name. A value lasts one run: nothing stores it for the next.
 |---|---|
 | `ACCEPT_DROP` | collections whose drop against the previous release a person has looked at and accepts, comma-separated, or `all` (research R13) |
 | `ACCEPT_DROP_REASON` | why; required with `ACCEPT_DROP`, and recorded in the check report with `STARTED_BY` |
+| `WEBSITE_COMMIT` | the full website commit the User Guide is read at; empty: the website's main at the preflight, resolved once and recorded in the bundle's manifest (FR-013) |
 
 ## Credentials
 
@@ -37,13 +38,19 @@ user, the chatbot's other secrets (research R4).
 | stage | runs | stops the run when |
 |---|---|---|
 | `Check graph step` | `utils.checkUpstreamBuildsSucceeded("GenerateGraphDatabase")`; sets `RELEASE` | the graph step has not succeeded |
-| `Preflight` | `deploy/release/embeddings.sh preflight "$RELEASE"` | the image cannot be pulled; too little disk; the bundle is already published, or the role cannot tell |
-| `Build` | `deploy/release/embeddings.sh build "$RELEASE"` | the build fails, including a graph of another release |
-| `Check` | `deploy/release/embeddings.sh check "$RELEASE"` | any check of research R7 fails |
+| `Preflight` | `deploy/release/embeddings.sh preflight "$RELEASE"` | the image cannot be pulled; too little disk; both bundles already published, or the role cannot tell for either; an acceptance without a reason; a `WEBSITE_COMMIT` that is not a full commit, or the website's main cannot be read |
+| `Build` | `deploy/release/embeddings.sh build "$RELEASE"` | the build fails, including a graph of another release, or the guide cannot be fetched or read |
+| `Check` | `deploy/release/embeddings.sh check "$RELEASE"` | any check of research R7 fails, for either bundle |
 | `Publish` | `deploy/release/embeddings.sh publish "$RELEASE"` | the check fails again, the key is taken, the write is refused, or the bundle is not then readable anonymously |
 
-Archived, always: `embeddings-run/*.json` (the check report) and
-`embeddings-run/**/manifest.json`. Nothing else of the bundle.
+Each run builds, checks and publishes the bundles the preflight found unpublished:
+`<model>/reactome/Release<N>` and `<model>/userguide/Release<N>`. A published one is
+left as it is; never replaced. The preflight records its decisions in
+`embeddings-run/state/` (`build`, the kinds to build; `website-commit`).
+
+Archived, always: `embeddings-run/*.json` (the check reports, `check-Release<N>.json`
+for Reactome and `check-userguide-Release<N>.json`) and
+`embeddings-run/**/manifest.json`. Nothing else of the bundles.
 
 ## The host script
 
@@ -55,7 +62,10 @@ Archived, always: `embeddings-run/*.json` (the check report) and
 | `IMAGE` | the chatbot image for the checked-out commit's first 7 characters | the image that builds and checks |
 | `MODEL` | `openai/text-embedding-3-large` | the embedding model |
 | `NEO4J_URI` | `bolt://localhost:7687` | the graph, as seen from the host's network |
-| `MIN_FREE_GB` | `12` | free space `preflight` requires in `WORK` |
+| `MIN_FREE_GB` | `18` | free space `preflight` requires in `WORK`: both bundles, their archives, the previous release's bundles for the comparison, and the image (FR-017, research R9) |
+| `GIT_IMAGE` | `alpine/git:v2.54.0` | the image that resolves the website's main and fetches the guide |
+| `WEBSITE_REPO` | the website's public repository on GitHub | where the guide is fetched from |
+| `WEBSITE_COMMIT` | the job's parameter; empty: the website's main, resolved by `preflight` | the commit the guide is read at |
 | `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `OPENAI_API_KEY` | from the credentials | `build` only; passed by name, never as arguments |
 | `ACCEPT_DROP`, `ACCEPT_DROP_REASON` | the job's parameters | an accepted drop; passed to every call of the module by name |
 | `STARTED_BY` (or `BUILD_USER_ID`) | the build's causes | who started the run, recorded with an accepted drop |

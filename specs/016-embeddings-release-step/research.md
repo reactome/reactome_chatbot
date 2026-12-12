@@ -153,6 +153,10 @@ Release 95), its archive (1.3 GB) and room for the stores' sqlite to grow while 
 written. The archive is deleted after the upload, whether it succeeded or not. The
 first run's sizes are archived in the check report, so the figure can be revised.
 
+Amended by T026 (FR-017): the default is 18 GB, adding the User Guide bundle and
+its archive (under 0.1 GB each) and the previous release's bundles fetched for the
+comparison (3.4 GB, and its 1.3 GB archive while it is unpacked).
+
 ## R10. How dev and production pick the bundle up
 
 From `deploy/beta/README.md`: the chatbot runs from a pinned image with the host's

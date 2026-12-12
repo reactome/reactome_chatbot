@@ -1,14 +1,16 @@
-// The React-to-Me embeddings bundle, as a step of the Reactome release (spec 016,
-// specs/016-embeddings-release-step/contracts/jenkins-job.md): built from the
-// release's graph with the chatbot's own image, checked with the chatbot's own
-// reader, and published once to the public embeddings location, where
-// `./bin/embeddings_manager install` finds it.
+// The React-to-Me embeddings bundles, as a step of the Reactome release (spec 016,
+// specs/016-embeddings-release-step/contracts/jenkins-job.md): the Reactome
+// bundle built from the release's graph, and the User Guide bundle from the
+// guide's source in the website's repository, with the chatbot's own image;
+// checked with the chatbot's own reader, and each published once to the public
+// embeddings location, where `./bin/embeddings_manager install` finds it.
 //
 // Thin, by rule: this file holds the stages and their order, credentials by id
 // and what is archived. Every check and every request is
 // deploy/release/embeddings.sh, which a stage only runs; it sends no mail, and
 // names no host, address, account, role or path. Its parameters are a person's
-// acceptance of a checked drop, which the script reads by name. S3 is written
+// acceptance of a checked drop and the website commit to read the guide at,
+// which the script reads by name. S3 is written
 // with the release server's own role, so no AWS credential is named here.
 // tests/deploy/test_jenkinsfile.py holds the file to this.
 
@@ -31,6 +33,7 @@ pipeline {
   parameters {
     string(name: 'ACCEPT_DROP', defaultValue: '', description: 'Collections whose drop against the previous release a person has looked at and accepts, comma-separated, or all. Empty: a drop fails the check.')
     string(name: 'ACCEPT_DROP_REASON', defaultValue: '', description: 'Why the drop is right. Required with ACCEPT_DROP; recorded in the check report with who started the run.')
+    string(name: 'WEBSITE_COMMIT', defaultValue: '', description: 'The full website commit to read the User Guide at. Empty: the website main branch at the time of the run, recorded in the bundle manifest.')
   }
 
   stages {
