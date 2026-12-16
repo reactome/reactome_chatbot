@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,35 @@ STUB = r"""#!/usr/bin/env bash
 all="$*"
 printf '%s\n' "${all//$'\n'/ }" >> "$STUB_LOG"
 [ "$1" = pull ] && exit "${STUB_PULL:-0}"
+# The server's chatbot, for install: containers c1 and c2 mount one folder and
+# run one image unless the test says otherwise; db, its database, mounts none.
+case $1 in
+ps)
+    printf '%s\n' ${STUB_PS-c1 c2 db}
+    exit 0
+    ;;
+inspect)
+    for arg in "$@"; do id=$arg; done
+    case " $* " in
+    *Mounts*)
+        case $id in
+        db) ;;
+        c2) echo "${STUB_DIR2:-$STUB_DIR}" ;;
+        *) echo "$STUB_DIR" ;;
+        esac
+        ;;
+    *"{{.Image}}"*)
+        if [ "$id" = c2 ]; then echo "${STUB_IMAGE2:-chatbot:running}"; else echo chatbot:running; fi
+        ;;
+    esac
+    exit 0
+    ;;
+exec)
+    [ -n "${STUB_EXEC_SLEEP-}" ] && sleep "$STUB_EXEC_SLEEP"
+    exit "${STUB_STATUS:-0}"
+    ;;
+restart) exit 0 ;;
+esac
 [ "$1" = run ] || exit 0
 mount=""
 for arg in "$@"; do
@@ -109,9 +139,12 @@ class Run:
         docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
         self.log = tmp_path / "docker.log"
         self.work = tmp_path / "work"
+        # The server chatbot's embeddings folder, for install.
+        self.chat = tmp_path / "chat"
+        self.chat.mkdir()
 
-    def __call__(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        environment = {
+    def environment(self, env: dict[str, str]) -> dict[str, str]:
+        return {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.bin.parent),
             "STUB_LOG": str(self.log),
@@ -120,14 +153,28 @@ class Run:
             "IMAGE": "chatbot:test",
             "GIT_IMAGE": "git:test",
             "MIN_FREE_GB": "0",
+            "MIN_INSTALL_FREE_GB": "0",
+            "STUB_DIR": str(self.chat),
             **env,
         }
+
+    def __call__(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # noqa: S603 - the script under test, no shell
             [BASH, str(SCRIPT), *args],
-            env=environment,
+            env=self.environment(env),
             capture_output=True,
             text=True,
             check=False,
+        )
+
+    def start(self, *args: str, **env: str) -> subprocess.Popen[str]:
+        """The script started, not waited for."""
+        return subprocess.Popen(  # noqa: S603 - the script under test, no shell
+            [BASH, str(SCRIPT), *args],
+            env=self.environment(env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
 
     def calls(self) -> list[str]:
@@ -539,3 +586,134 @@ def test_compare_only_what_was_built(run: Run) -> None:
     assert run("compare", "99", **SECRETS).returncode == 0
     (fetch,) = run.runs("fetch-previous")
     assert fetch.endswith(GUIDE_BUNDLE)
+
+
+# --- install (FR-018) ----------------------------------------------------------
+
+
+def installs(run: Run) -> list[str]:
+    return [c for c in run.calls() if c.startswith("run ") and " chatbot:running " in c]
+
+
+def test_install_puts_both_bundles_into_the_running_chatbot(run: Run) -> None:
+    result = run("install", "99")
+    assert result.returncode == 0, result.stderr
+    install, cleanup = installs(run)
+    # The chatbot's own image and folder, as root, with the host's network.
+    assert install.startswith("run --rm --net=host --user 0:0 ")
+    assert f" -v {run.chat}:/app/embeddings " in install
+    assert install.endswith(f" {BUNDLE} {GUIDE_BUNDLE}")
+    assert "current.before-install" in install
+    assert "embeddings_manager install" in install
+    assert "chown" in install, "what root writes goes back to the folder's owner"
+    assert "rm -f /app/embeddings/current.before-install" in cleanup
+    calls = run.calls()
+    restarts = [c for c in calls if c.startswith("restart ")]
+    assert restarts == ["restart c1 c2"], "the chatbot, not its database"
+    asked = [c for c in calls if c.startswith("exec ")]
+    assert [c.split()[1] for c in asked] == ["c1", "c2"]
+    assert all(c.endswith(" 99 300") for c in asked)
+    order = [c.split()[0] for c in calls if c.split()[0] in ("run", "restart", "exec")]
+    assert order == ["run", "restart", "exec", "exec", "run"]
+    assert run.runs("absent") == [], "nothing of the build's image or folder"
+
+
+@pytest.mark.parametrize(
+    ("env", "said"),
+    [
+        ({"STUB_PS": "db"}, "No chatbot of Compose project reactome_chatbot"),
+        ({"STUB_PS": ""}, "No chatbot of Compose project reactome_chatbot"),
+        ({"STUB_DIR2": "/other/embeddings"}, "two embeddings folders"),
+        ({"STUB_IMAGE2": "chatbot:other"}, "two images"),
+    ],
+    ids=["no chatbot", "nothing running", "two folders", "two images"],
+)
+def test_install_is_unstable_without_one_chatbot(
+    run: Run, env: dict[str, str], said: str
+) -> None:
+    result = run("install", "99", **env)
+    assert result.returncode == 3
+    assert said in result.stderr
+    assert "Install by hand" in result.stderr
+    assert installs(run) == []
+    assert not any(c.startswith("restart ") for c in run.calls())
+
+
+def test_install_takes_another_project(run: Run) -> None:
+    assert run("install", "99", CHATBOT_PROJECT="chat2").returncode == 0
+    (ps,) = (c for c in run.calls() if c.startswith("ps "))
+    assert ps == (
+        "ps -q --filter label=com.docker.compose.project=chat2"
+        " --filter label=com.docker.compose.oneoff=False"
+    ), "not a one-off container of `docker compose run`"
+
+
+def test_a_chatbot_that_does_not_serve_the_release_is_put_back(run: Run) -> None:
+    result = run("install", "99", STUB_STATUS="1", STATUS_TIMEOUT="7")
+    assert result.returncode == 1
+    assert "Putting back" in result.stderr
+    _, put_back = installs(run)
+    assert "mv /app/embeddings/current.before-install /app/embeddings/current" in (
+        put_back
+    )
+    assert f" -v {run.chat}:/app/embeddings " in put_back
+    restarts = [c for c in run.calls() if c.startswith("restart ")]
+    assert restarts == ["restart c1 c2", "restart c1 c2"]
+    (asked,) = (c for c in run.calls() if c.startswith("exec "))
+    assert asked.endswith(" 99 7"), "the first that fails stops the asking"
+
+
+def test_a_failed_install_puts_back_and_restarts_nothing(run: Run) -> None:
+    """One bundle installed and the other not must not be left in `current`."""
+    assert run("install", "99", STUB_RUN="1").returncode == 1
+    install, put_back = installs(run)
+    assert "embeddings_manager install" in install
+    assert "mv /app/embeddings/current.before-install /app/embeddings/current" in (
+        put_back
+    )
+    assert not any(c.startswith(("restart ", "exec ")) for c in run.calls())
+
+
+def test_a_part_unpacked_bundle_is_fetched_again(run: Run) -> None:
+    """`.installing` marks a bundle whose unpacking did not finish."""
+    assert run("install", "99").returncode == 0
+    install = installs(run)[0]
+    assert '[ ! -e "$dir/.installing" ]' in install
+    assert ': >"$dir/.installing"' in install
+    assert 'rm "$dir/.installing"' in install
+
+
+def test_an_aborted_install_puts_back_and_restarts(run: Run) -> None:
+    """Jenkins stops a run with TERM: here, while the status is being asked."""
+    process = run.start("install", "99", STUB_EXEC_SLEEP="3")
+    deadline = time.monotonic() + 20
+    while not any(c.startswith("exec ") for c in run.calls()):
+        assert time.monotonic() < deadline, "the status was never asked"
+        time.sleep(0.1)
+    process.terminate()
+    assert process.wait(timeout=20) == 1
+    _, put_back = installs(run)
+    assert "mv /app/embeddings/current.before-install" in put_back
+    restarts = [c for c in run.calls() if c.startswith("restart ")]
+    assert restarts == ["restart c1 c2", "restart c1 c2"]
+
+
+def test_install_needs_free_space_in_the_chatbots_folder(run: Run) -> None:
+    result = run("install", "99", MIN_INSTALL_FREE_GB="999999")
+    assert result.returncode == 3
+    assert "installing a bundle needs 999999 GB" in result.stderr
+    assert installs(run) == []
+    assert not any(c.startswith("restart ") for c in run.calls())
+
+
+def test_a_chatbot_without_the_status_endpoint_keeps_the_bundles_unstable(
+    run: Run,
+) -> None:
+    """An image older than the endpoint (#347) is up but cannot say what it serves."""
+    result = run("install", "99", STUB_STATUS="4")
+    assert result.returncode == 3
+    assert "no status endpoint" in result.stderr
+    _, cleanup = installs(run)
+    assert "rm -f /app/embeddings/current.before-install" in cleanup
+    assert [c for c in run.calls() if c.startswith("restart ")] == ["restart c1 c2"]
+    assert len([c for c in run.calls() if c.startswith("exec ")]) == 2

@@ -9,8 +9,9 @@ server, so this reads the file's structure:
 - the credential ids and parameters are the contract's, every parameter a string
   empty by default, and the stages run in the contract's order;
 - no host, address, account or absolute path is written in it, and no mail is sent;
-- nothing lets a failing step pass, but for one exact block in the Compare stage:
-  the comparison's exit 3 marks the run unstable, any other failure fails it;
+- nothing lets a failing step pass, but for one exact block in each of the Compare
+  and Install stages: the script's exit 3 marks the run unstable, any other failure
+  fails it;
 - what is archived is the reports, the comparison and the manifests, never the
   bundles.
 
@@ -28,23 +29,33 @@ JENKINSFILE = ROOT / "Jenkinsfile"
 CONTRACT = ROOT / "specs/016-embeddings-release-step/contracts/jenkins-job.md"
 
 STEP = re.compile(
-    r"""^'deploy/release/embeddings\.sh (preflight|build|check|compare|publish) """
+    r"""^'deploy/release/embeddings\.sh (preflight|build|check|compare|publish|install) """
     r""""\$RELEASE"'$"""
 )
 
-#: The Compare stage's one piece of logic (research R12): exit 3 marks the run
-#: unstable, any other failure fails it. Matched whole, then read as the plain
-#: step it wraps, so every other rule still applies to it.
-COMPARE_SCRIPT = re.compile(
-    r"script\s*\{\s*"
-    r"def status = sh\(script: 'deploy/release/embeddings\.sh compare \"\$RELEASE\"', "
-    r"returnStatus: true\)\s*"
-    r"if \(status == 3\) \{\s*unstable\('[^'\n]*'\)\s*"
-    r"\} else if \(status != 0\) \{\s*"
-    r'error\("deploy/release/embeddings\.sh compare exited \$\{status\}\."\)\s*'
-    r"\}\s*\}"
-)
-COMPARE_STEP = """sh 'deploy/release/embeddings.sh compare "$RELEASE"'"""
+#: The one piece of logic the Compare stage (research R12) and the Install stage
+#: may hold: exit 3 marks the run unstable, any other failure fails it. Matched
+#: whole, then read as the plain step it wraps, so every other rule still applies
+#: to it.
+UNSTABLE_ON_3 = {"Compare": "compare", "Install": "install"}
+
+
+def unstable_script(action: str) -> re.Pattern[str]:
+    return re.compile(
+        r"script\s*\{\s*"
+        rf"def status = sh\(script: 'deploy/release/embeddings\.sh {action} "
+        r"\"\$RELEASE\"', returnStatus: true\)\s*"
+        r"if \(status == 3\) \{\s*unstable\('[^'\n]*'\)\s*"
+        r"\} else if \(status != 0\) \{\s*"
+        rf'error\("deploy/release/embeddings\.sh {action} exited \$\{{status\}}\."\)\s*'
+        r"\}\s*\}"
+    )
+
+
+def plain_step(action: str) -> str:
+    return f"""sh 'deploy/release/embeddings.sh {action} "$RELEASE"'"""
+
+
 #: The shared library's calls and who started the run: the only Groovy a stage
 #: may hold.
 LIBRARY_CALLS = (
@@ -104,11 +115,11 @@ def problems(text: str, contract: str) -> list[str]:
     """What is wrong with a Jenkinsfile, in words; none when it is right."""
     out: list[str] = []
     code = code_of(text)
-    compare_stage = dict(stages(code)).get("Compare", "")
-    if COMPARE_SCRIPT.search(compare_stage):
-        code = code.replace(
-            compare_stage, COMPARE_SCRIPT.sub(COMPARE_STEP, compare_stage, count=1), 1
-        )
+    for stage, action in UNSTABLE_ON_3.items():
+        body = dict(stages(code)).get(stage, "")
+        wrapper = unstable_script(action)
+        if wrapper.search(body):
+            code = code.replace(body, wrapper.sub(plain_step(action), body, count=1), 1)
 
     # Parameters: the contract's, each a string, empty unless a person sets it.
     found_parameters = parameters_of(code)
@@ -243,12 +254,13 @@ def test_the_contract_is_read(contract: str) -> None:
         "Check",
         "Compare",
         "Publish",
+        "Install",
     ]
 
 
 def test_each_action_of_the_script_runs(jenkinsfile: str) -> None:
     actions = re.findall(r"embeddings\.sh (\w+) \"\$RELEASE\"", code_of(jenkinsfile))
-    assert actions == ["preflight", "build", "check", "compare", "publish"]
+    assert actions == ["preflight", "build", "check", "compare", "publish", "install"]
 
 
 def test_the_secrets_are_only_where_they_are_used(jenkinsfile: str) -> None:
@@ -256,6 +268,11 @@ def test_the_secrets_are_only_where_they_are_used(jenkinsfile: str) -> None:
     for name, body in stages(code):
         assert ("credentialsId" in body) == (name in ("Build", "Compare")), name
 
+
+INSTALL_STATUS = (
+    "def status = sh(script: 'deploy/release/embeddings.sh install \"$RELEASE\"', "
+    "returnStatus: true)\n          "
+)
 
 #: (what, text replaced, its replacement, words the rule's problem contains)
 BROKEN = [
@@ -377,6 +394,12 @@ BROKEN = [
         "a comparison failure let through",
         "} else if (status != 0) {",
         "} else if (status == 99) {",
+        "a failure let through",
+    ),
+    (
+        "every install failure unstable",
+        INSTALL_STATUS + "if (status == 3) {",
+        INSTALL_STATUS + "if (status != 0) {",
         "a failure let through",
     ),
     (
