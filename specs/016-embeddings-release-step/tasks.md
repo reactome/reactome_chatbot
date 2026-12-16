@@ -136,7 +136,7 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   server's role; then `embeddings.sh compare 99` against the run's built bundle: 78/120
   results changed (65%), over `UNSTABLE_ABOVE`; 50 of them only reordered, the other 28
   sharing 92% of their documents on average. No `userguide/Release98` exists, so the
-  User Guide was not compared (#PRNUM)
+  User Guide was not compared (#348)
 
 ## Dependencies
 
