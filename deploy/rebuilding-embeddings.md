@@ -159,13 +159,20 @@ One-off containers (`docker compose run`) are not counted. With free space check
 in the folder first (`MIN_INSTALL_FREE_GB`, 6), it then works in that image, as root:
 it notes the bundles in use, then for each bundle `use`s it if it is already whole in
 the folder and `install`s it from the public location if not (one whose unpacking was
-cut short is fetched again); what root wrote is given back to the folder's owner. It restarts those containers,
-not the database, and asks each for `GET <CHAINLIT_URI>/api/status` until both
-bundles report release N with documents (`STATUS_TIMEOUT`, 300 seconds).
+cut short is fetched again). A bundle already in the folder whose manifest differs
+from the one this run built (a bundle published again, below) is set aside as
+`<bundle>.before-install` and the published one fetched, and checked to be the one
+built. What root wrote is given back to the folder's owner. It restarts those
+containers, not the database, and asks each for `GET <CHAINLIT_URI>/api/status`
+until both bundles report release N with documents (`STATUS_TIMEOUT`, 300 seconds);
+then removes what it set aside.
 
 If the install fails, a container does not answer so, or the run is aborted, the
-stage puts back `embeddings/current` as it was, restarts the chatbot again if it had
-restarted it, and fails: the old bundles are still in the folder. If
+stage puts back `embeddings/current` and any bundle it set aside, restarts the
+chatbot again if it had restarted it, and fails: the old bundles are still in the
+folder. A `current.before-install` or `<bundle>.before-install` left by a run that
+was killed outright stops the next install until a person puts it back or removes
+it. If
 there is no chatbot running, or the containers mount two folders or run two images,
 nothing is installed and the run is marked unstable: install by hand, as below. So
 too with too little free space. Running the job again does not retry the install:
@@ -177,6 +184,17 @@ for a person to check an answer and move the server to a newer image.
 
 The chat is down for the restart, about a minute. The old bundles stay in the
 folder; retire one by hand once the new one is settled.
+
+### Publishing a bundle again
+
+A published bundle is never replaced by the step. When one must be (the User Guide
+changed after the release's run, say), it is a person's decision, in three steps:
+delete the bundle's object from the embeddings location with the release server's
+role; run the job again, with `WEBSITE_COMMIT` for the guide; the preflight finds
+that bundle unpublished and the other published, so the run builds, checks,
+publishes and installs that one only. The release server's chatbot gets the new
+bundle from the Install stage, as above. Dev and production install it by hand,
+after moving their copy aside: `install` does not replace a bundle already there.
 
 ## Moving a server to the new bundles
 

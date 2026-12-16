@@ -416,13 +416,15 @@ find_chatbot() {
 }
 
 # A shell script run as root in the chatbot's own image, with its embeddings
-# folder: what root writes is then given to the folder's owner, so the folder
-# stays the server's, not the job's.
+# folder, and the run's folder read-only at /release-run: what root writes is
+# then given to the folder's owner, so the folder stays the server's, not the
+# job's.
 #   in_chatbot script [args]...
 in_chatbot() {
     local script=$1
     shift
     docker run --rm --net=host --user 0:0 -v "$CHATBOT_DIR:/app/embeddings" \
+        -v "$WORK:/release-run:ro" \
         --entrypoint sh "$CHATBOT_IMAGE" -c "owner=\$(stat -c %u:%g /app/embeddings)
 trap 'find /app/embeddings -user 0 -exec chown \"\$owner\" {} +' EXIT
 set -e
@@ -476,17 +478,25 @@ sys.exit(1)
     return "$worst"
 }
 
-# Puts back the bundles the chatbot used before, if they were noted, and
-# restarts it if it was restarted. For any failure after the install began,
+# Puts back the bundles the chatbot used before, if they were noted, and any
+# bundle the install replaced, and restarts the chatbot if it was restarted. For any failure after the install began,
 # and for an aborted run: never stops at its own failure.
 put_back() {
     trap - INT TERM
     echo "Putting back the bundles the chatbot used before." >&2
+    # shellcheck disable=SC2086 # one argument per bundle
     in_chatbot '
+for id; do
+    dir=/app/embeddings/$id
+    if [ -d "$dir.before-install" ]; then
+        rm -rf "$dir"
+        mv "$dir.before-install" "$dir"
+    fi
+done
 if [ -f /app/embeddings/current.before-install ]; then
     mv /app/embeddings/current.before-install /app/embeddings/current
 fi
-./bin/embeddings_manager which' ||
+./bin/embeddings_manager which' $INSTALL_IDS ||
         echo "Could not put back embeddings/current: see the log above." >&2
     if [ "$RESTARTED" = 1 ]; then
         # shellcheck disable=SC2086 # one argument per container
@@ -498,7 +508,8 @@ fi
 # The release's bundles into the chatbot running here (FR-018): installed from
 # the public location, as a person would, with the chatbot's own image, so
 # what it serves is what was published. A bundle already whole in the folder
-# is used, not fetched again; one left part-unpacked is fetched again. The
+# is used, not fetched again, unless this run built another of that name; one
+# left part-unpacked is fetched again. The
 # chatbot is restarted to load them, and asked that it serves them. If the
 # install fails, the chatbot does not serve them, or the run is aborted,
 # `embeddings/current` is put back (the old bundles stay in the folder for
@@ -514,12 +525,31 @@ install_on_server() {
             "and install by hand (deploy/rebuilding-embeddings.md)." >&2
         exit 3
     fi
-    local ids="" kind
+    local kind
+    INSTALL_IDS=""
     for kind in $KINDS; do
-        ids="$ids $(bundle_of "$kind")"
+        INSTALL_IDS="$INSTALL_IDS $(bundle_of "$kind")"
     done
+    # What an earlier run left, had it been stopped without its put-back
+    # (a killed job, a lost server): which bundles are right is then a person's.
+    # shellcheck disable=SC2086 # one argument per bundle
+    in_chatbot '
+left=""
+[ -e /app/embeddings/current.before-install ] && left="current.before-install"
+for id; do
+    [ -e "/app/embeddings/$id.before-install" ] && left="$left $id.before-install"
+done
+if [ -n "$left" ]; then
+    echo "Left in the embeddings folder by an earlier install: $left. Put back or" \
+        "remove by hand, then run the install again." >&2
+    exit 1
+fi' $INSTALL_IDS
     RESTARTED=0
     trap 'put_back; exit 1' INT TERM
+    # A bundle already whole in the folder is used, unless this run built a
+    # bundle of that name whose manifest differs: one published again after the
+    # copy here was installed. That copy is set aside, as the bundle the chatbot
+    # may be serving, and the published one fetched.
     # shellcheck disable=SC2086 # one argument per bundle
     if ! in_chatbot '
 if [ ! -f /app/embeddings/current ]; then
@@ -531,16 +561,25 @@ echo "In use before:"
 ./bin/embeddings_manager which
 for id; do
     dir=/app/embeddings/$id
+    built=/release-run/$id/manifest.json
     if [ -f "$dir/manifest.json" ] && [ ! -e "$dir/.installing" ]; then
-        ./bin/embeddings_manager use "$id"
-    else
-        rm -rf "$dir"
-        mkdir -p "$dir"
-        : >"$dir/.installing"
-        ./bin/embeddings_manager install "$id"
-        rm "$dir/.installing"
+        if [ ! -f "$built" ] || cmp -s "$built" "$dir/manifest.json"; then
+            ./bin/embeddings_manager use "$id"
+            continue
+        fi
+        echo "$id here is not the one this run built: set aside, and fetched again."
+        mv "$dir" "$dir.before-install"
     fi
-done' $ids; then
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    : >"$dir/.installing"
+    ./bin/embeddings_manager install "$id"
+    rm "$dir/.installing"
+    if [ -f "$built" ] && ! cmp -s "$built" "$dir/manifest.json"; then
+        echo "$id fetched is not the one this run built." >&2
+        exit 1
+    fi
+done' $INSTALL_IDS; then
         put_back
         exit 1
     fi
@@ -555,7 +594,12 @@ done' $ids; then
         exit 1
     fi
     trap - INT TERM
-    in_chatbot 'rm -f /app/embeddings/current.before-install'
+    # shellcheck disable=SC2086 # one argument per bundle
+    in_chatbot '
+rm -f /app/embeddings/current.before-install
+for id; do
+    rm -rf "/app/embeddings/$id.before-install"
+done' $INSTALL_IDS
     if [ "$status" = 4 ]; then
         echo "Release $RELEASE's bundles are installed and the chatbot is up, but its" \
             "image has no status endpoint to say what it serves: check an answer," \
