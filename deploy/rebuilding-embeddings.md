@@ -174,6 +174,21 @@ Then restart the chatbot so it loads the new bundles, and run the answer sweep. 
 website learns the bundle's release from the answer endpoint and drops answers it
 cached against another release.
 
+To confirm what the restarted chatbot serves, ask its status endpoint,
+`GET <CHAINLIT_URI>/api/status` (`/chat/guest/api/status` on the guest app). It is
+public, needs no human check or token, and calls no model:
+
+```json
+{"embeddings": {"reactome": {"release": 99, "documents": 123456},
+                "userguide": {"release": 99, "documents": 789}}}
+```
+
+One entry per bundle the process loaded at startup: `release` from the bundle's
+name, `documents` counted from its stores on disk. A bundle that cannot be read
+has `error` (`missing`, `no store` or `unreadable`) in place of `documents`. The
+answer is 200 when the `reactome` bundle is installed and holds documents, and 503
+otherwise. Counts are cached for a minute.
+
 Both bundles are on disk until the old one is removed: budget the new bundle's size
 again before installing.
 

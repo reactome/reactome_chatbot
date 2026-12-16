@@ -123,6 +123,12 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   utility (#343)
 - [x] T029 `deploy/rebuilding-embeddings.md`: both bundles, accepting a drop, reading
   the comparison, the switch without its own comparison (#344)
+- [x] T032 [US4] `GET <CHAINLIT_URI>/api/status` (`src/api/status.py`): each
+  installed bundle's release and document count, read locally with no model call,
+  an `error` per unreadable bundle, 503 without a usable `reactome` bundle; public,
+  for the website's release checks to confirm the chat serves release N; tests in
+  `tests/api/test_status_endpoint.py` and the captcha gate probe; documented in
+  `deploy/rebuilding-embeddings.md` (#PR)
 - [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
   hand from the release server's copy, so release 99's comparison has a previous bundle
 
