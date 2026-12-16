@@ -67,6 +67,15 @@ def test_a_reader_from_a_plain_http_page_is_let_in(gate: dict[str, Any]) -> None
     assert gate["http_from_plain_http_page"] == [200, "", False]
 
 
+def test_the_status_endpoint_needs_no_pass(gate: dict[str, Any]) -> None:
+    # The website's release checks call it from a script. Its code depends on
+    # the bundles installed where the probe runs; what matters is that the
+    # endpoint answered, rather than the check page or Chainlit's catch-all.
+    code, answered = gate["status_no_cookie"]
+    assert code in {200, 503}
+    assert answered
+
+
 def test_the_check_form_takes_no_files(gate: dict[str, Any]) -> None:
     assert gate["verify_with_a_file"] == 400
 

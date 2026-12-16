@@ -103,6 +103,15 @@ results["ws_expired"] = ws(aged(captcha_cookie.MAX_AGE_SECONDS + 60))
 results["ws_fresh"] = ws(fresh())
 
 client.cookies.clear()
+status = client.get("/chat/guest/api/status", follow_redirects=False)
+results["status_no_cookie"] = [
+    status.status_code,
+    "embeddings" in status.json()
+    if status.headers.get("content-type") == "application/json"
+    else False,
+]
+
+client.cookies.clear()
 upload = client.post(
     "/chat/guest/verify_captcha",
     files={"big": ("big.bin", b"x" * 200_000)},

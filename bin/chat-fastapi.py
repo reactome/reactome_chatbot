@@ -28,6 +28,7 @@ from agent.registry import build_graph, set_graph
 from api.analysis_summary import router as analysis_summary_router
 from api.answer import router as answer_router
 from api.handoff import router as handoff_router
+from api.status import router as status_router
 from util import captcha_cookie
 from util.caller_token import load_verifying_key
 from util.captcha_scope import is_captcha_exempt
@@ -57,6 +58,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # built from these same bundles, so this value describes what is served even
     # if the pointer file changes underneath a running process.
     _app.state.release = EmbeddingEnvironment.get_release("reactome")
+    # The bundles the graph below is built from, for the status endpoint, read
+    # here for the same reason: they are what this process serves.
+    _app.state.embeddings = EmbeddingEnvironment.get_dict()
     graph = build_graph()
     set_graph(graph)
     logging.info("Agent graph ready in %.1fs", time.monotonic() - started)
@@ -82,6 +86,10 @@ app.include_router(answer_router, prefix=API_PREFIX)
 # the user's own uploaded analysis rather than public pathway text.
 app.include_router(analysis_summary_router, prefix=API_PREFIX)
 app.include_router(handoff_router, prefix=API_PREFIX)
+# Public and read-only: which bundles are served, for the website's release
+# checks. Same prefix, so the human check does not apply; it needs no token,
+# because it discloses only release numbers and document counts.
+app.include_router(status_router, prefix=API_PREFIX)
 CHAINLIT_URL = os.getenv("CHAINLIT_URL")
 
 CLOUDFLARE_SECRET_KEY = get_secret("CLOUDFLARE_SECRET_KEY")
