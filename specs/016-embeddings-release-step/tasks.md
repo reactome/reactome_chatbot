@@ -138,6 +138,15 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   sharing 92% of their documents on average. No `userguide/Release98` exists, so the
   User Guide was not compared (#348)
 
+## Phase 9: Amendment of 2026-12-16 (FR-018)
+
+- [x] T033 The `Install` stage: `deploy/release/embeddings.sh install` puts both of
+  the release's published bundles into the chatbot running on the step's server,
+  with its image and folder, restarts it and asks its status endpoint that it serves
+  them; puts `embeddings/current` back and fails if not; unstable with no one
+  chatbot; contract, spec, `deploy/rebuilding-embeddings.md`; tests in
+  `tests/deploy/` (#349)
+
 ## Dependencies
 
 T002 and T003 before T004–T009. T004 before T006 (publish runs the check). T008 before

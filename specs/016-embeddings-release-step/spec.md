@@ -9,6 +9,8 @@ and `[server]` tasks in `tasks.md` (the OpenAI credential, the role's S3 permiss
 the Jenkins job, the first run, the switch on dev and production) are open.
 Amended 2026-12-12 (Stories 5 and 6, FR-012 to FR-017): the step also builds the User
 Guide bundle, compares answer quality itself, and lets a person accept a checked drop.
+Amended 2026-12-16 (FR-018): after publishing, the step installs the bundles into the
+chatbot running on the server it runs on, and confirms that chatbot serves them.
 
 **Input**: Decision, 2026-12-11: "there should be a Jenkinsfile inside the
 reactome_chatbot repo that we would run as a step in the release to do this." The
@@ -278,6 +280,13 @@ and collection, what was gained and lost. No paid service is called in the suite
   `R` called on the host.
 - **FR-017**: The disk check MUST count both bundles, their archives and the previous
   bundles fetched for the comparison.
+- **FR-018**: After publishing, the step MUST install both of the release's bundles
+  into the chatbot running on its own server, as `embeddings_manager install` does,
+  with that chatbot's image; restart it; and confirm from its status endpoint that it
+  serves them. If it does not, the step MUST put back the bundles it used before,
+  restart it again and fail. No one chatbot running there (none, or containers
+  mounting two folders or running two images) marks the run unstable; nothing is
+  installed.
 
 ### Key Entities
 
@@ -337,6 +346,14 @@ and collection, what was gained and lost. No paid service is called in the suite
   file, exposing the chatbot's other secrets to every Jenkins user. The key stays the
   secret-text credential `openai-embeddings-api-key`, holding only the key (FR-004,
   research R4) (owner; the `.env` route, briefly built in #337, was undone).
+
+### Session 2026-12-16
+
+- Q: Should the step install the new bundles into the release server's chatbot, so a
+  release's chat serves them without a person's switch? → A: Yes (FR-018). Release
+  99's bundles were published, and the release server's chat served older ones until
+  they were installed by hand on 16 Dec (user). Dev and production still move by
+  hand (Story 4).
 
 ## Assumptions
 
