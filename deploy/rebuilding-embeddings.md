@@ -156,24 +156,31 @@ as the running containers of Compose project `reactome_chatbot` (`CHATBOT_PROJEC
 that mount an embeddings folder at `/app/embeddings`, and uses their folder and their
 image, so the bundles are installed as the image that will read them installs them.
 One-off containers (`docker compose run`) are not counted. With free space checked
-in the folder first (`MIN_INSTALL_FREE_GB`, 6), it then works in that image, as root:
-it notes the bundles in use, then for each bundle `use`s it if it is already whole in
-the folder and `install`s it from the public location if not (one whose unpacking was
-cut short is fetched again). A bundle already in the folder whose manifest differs
-from the one this run built (a bundle published again, below) is set aside as
-`<bundle>.before-install` and the published one fetched, and checked to be the one
-built. What root wrote is given back to the folder's owner. It restarts those
-containers, not the database, and asks each for `GET <CHAINLIT_URI>/api/status`
-until both bundles report release N with documents (`STATUS_TIMEOUT`, 300 seconds);
-then removes what it set aside.
+in the folder first (`MIN_INSTALL_FREE_GB`, 6), it works in that image, as root, in
+three steps:
 
-If the install fails, a container does not answer so, or the run is aborted, the
-stage puts back `embeddings/current` and any bundle it set aside, restarts the
-chatbot again if it had restarted it, and fails: the old bundles are still in the
-folder. A `current.before-install` or `<bundle>.before-install` left by a run that
-was killed outright stops the next install until a person puts it back or removes
-it. If
-there is no chatbot running, or the containers mount two folders or run two images,
+1. **Staged, while the chatbot runs.** A bundle already whole in the folder is kept,
+   unless this run built and finished a bundle of that name whose manifest differs
+   (a bundle published again, below). Any other is fetched from the public location
+   into `.release-staging` in the folder, and checked to be the one this run built,
+   if it built it.
+2. **Swapped, with the chatbot stopped.** The bundles in use are noted; a copy being
+   replaced is set aside as `<bundle>.before-install`; the staged bundles are moved
+   in, and `embeddings/current` names them. Nothing the running chatbot has open is
+   moved while it runs.
+3. **Started, and asked.** Each container is asked for
+   `GET <CHAINLIT_URI>/api/status` until both bundles report release N with documents
+   (`STATUS_TIMEOUT`, 300 seconds); then what was set aside is removed.
+
+What root wrote is given back to the folder's owner. The containers are the
+chatbot's, not its database.
+
+If the fetch fails, nothing is stopped and nothing changes. If the swap fails, a
+container does not answer as above, or the run is aborted, the stage puts back
+`embeddings/current` and any bundle it set aside, restarts the chatbot, and fails. A
+`current.before-install` or `<bundle>.before-install` left by a run that was killed
+outright stops the next install until a person puts it back or removes it. If there
+is no chatbot running, or the containers mount two folders or run two images,
 nothing is installed and the run is marked unstable: install by hand, as below. So
 too with too little free space. Running the job again does not retry the install:
 its preflight stops when both bundles are published.
@@ -192,9 +199,13 @@ changed after the release's run, say), it is a person's decision, in three steps
 delete the bundle's object from the embeddings location with the release server's
 role; run the job again, with `WEBSITE_COMMIT` for the guide; the preflight finds
 that bundle unpublished and the other published, so the run builds, checks,
-publishes and installs that one only. The release server's chatbot gets the new
-bundle from the Install stage, as above. Dev and production install it by hand,
-after moving their copy aside: `install` does not replace a bundle already there.
+publishes and installs that one only. For the Reactome bundle, also remove
+`embeddings-run/<model>/reactome/Release<N>` from the job's workspace first: a
+finished bundle there is reused, not rebuilt. The release server's chatbot gets the
+new bundle from the Install stage, as above. Dev and production install it by hand,
+after moving their copy aside: `install` unpacks over a folder already there,
+leaving the old bundle's files among the new, and under a chatbot that has them
+open.
 
 ## Moving a server to the new bundles
 

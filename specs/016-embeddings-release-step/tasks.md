@@ -147,9 +147,10 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   chatbot; contract, spec, `deploy/rebuilding-embeddings.md`; tests in
   `tests/deploy/` (#349)
 - [ ] T034 Install: a bundle published again replaces the copy already in the
-  chatbot's folder (its manifest differs from the one the run built): the copy set
-  aside, the published one fetched and checked to be the built one, the copy put
-  back if the chatbot fails; what a killed run left stops the next install; the
+  chatbot's folder (its manifest differs from one the run built and finished): the
+  published one fetched into a staging folder while the chatbot runs and checked to
+  be the built one, then swapped in with the chatbot stopped, the copy set aside and
+  put back if the chatbot fails; what a killed run left stops the next install; the
   install's container scripts run for real in `tests/deploy/`, with a fake
   `embeddings_manager`; "Publishing a bundle again" in
   `deploy/rebuilding-embeddings.md`

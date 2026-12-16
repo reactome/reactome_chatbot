@@ -64,24 +64,27 @@ exec)
     [ -n "${STUB_EXEC_SLEEP-}" ] && sleep "$STUB_EXEC_SLEEP"
     exit "${STUB_STATUS:-0}"
     ;;
-restart) exit 0 ;;
+restart | stop | start) exit 0 ;;
 esac
 [ "$1" = run ] || exit 0
 # The chatbot's image: its script really runs, in sh, with the image's folders
 # at the test's and the fake embeddings_manager of $STUB_APP.
 if [ "${all/ chatbot:running -c /}" != "$all" ]; then
-    chat="" release_run=""
+    chat="" at="" release_run=""
     for arg in "$@"; do
         case $arg in
-        *:/app/embeddings) chat=${arg%:/app/embeddings} ;;
+        *:/chat) chat=${arg%:/chat} ;;
+        *:/app/embeddings) at=${arg%:/app/embeddings} ;;
         *:/release-run:ro) release_run=${arg%:/release-run:ro} ;;
         esac
     done
     while [ "$1" != -c ]; do shift; done
-    script=${2//\/app\/embeddings/$chat}
-    script=${script//\/release-run/$release_run}
+    # /chat first: the test's folder is itself named chat.
+    script=${2//\/chat/"$chat"}
+    script=${script//\/app\/embeddings/"$at"}
+    script=${script//\/release-run/"$release_run"}
     shift 3
-    export FAKE_EMB=$chat
+    export FAKE_EMB=$at
     cd "$STUB_APP" && exec sh -c "$script" sh "$@"
 fi
 mount=""
@@ -149,7 +152,7 @@ exit "${STUB_RUN:-0}"
 
 #: embeddings_manager as the install uses it: `current` one id per line (the
 #: real file joins them with ":"; only which bundle each kind names matters
-#: here), `install` copies the "published" manifest unless told to fail.
+#: here), `pull` copies the "published" manifest unless told to fail.
 FAKE_MANAGER = r"""#!/bin/sh
 set -e
 current=$FAKE_EMB/current
@@ -160,13 +163,15 @@ use() {
 }
 case $1 in
 which) cat "$current" ;;
-use) use "$2" ;;
-install)
+use)
+    case " ${FAKE_FAIL_USE-} " in *" $2 "*) echo "use failed" >&2; exit 1 ;; esac
+    use "$2"
+    ;;
+pull)
     case " ${FAKE_FAIL_INSTALL-} " in *" $2 "*) echo "download failed" >&2; exit 1 ;; esac
     mkdir -p "$FAKE_EMB/$2"
     cp "$FAKE_PUBLISHED/$2/manifest.json" "$FAKE_EMB/$2/manifest.json"
     echo installed > "$FAKE_EMB/$2/store"
-    use "$2"
     ;;
 esac
 """
@@ -662,10 +667,21 @@ def server(run: Run, *installed: tuple[str, str]) -> None:
         (run.published / bundle / "manifest.json").write_text(f'{{"id": "{bundle}"}}')
 
 
-def built(run: Run, bundle: str, manifest: str) -> None:
-    """This run's folder holding the bundle it built."""
+def built(run: Run, bundle: str, manifest: str, *, planned: bool = True) -> None:
+    """This run's folder holding a finished bundle, and the preflight's plan
+    naming its kind (unless `planned` is false: one an earlier run left)."""
     (run.work / bundle).mkdir(parents=True, exist_ok=True)
     (run.work / bundle / "manifest.json").write_text(manifest)
+    if planned:
+        state = run.work / "state"
+        state.mkdir(exist_ok=True)
+        with (state / "build").open("a") as plan:
+            plan.write(bundle.split("/")[2] + "\n")
+
+
+def lifecycle(run: Run) -> list[str]:
+    """The chatbot's stops, starts and restarts, in order."""
+    return [c for c in run.calls() if c.startswith(("stop ", "start ", "restart "))]
 
 
 def current(run: Run) -> list[str]:
@@ -680,16 +696,22 @@ def test_install_puts_both_bundles_into_the_running_chatbot(run: Run) -> None:
     assert (run.chat / BUNDLE / "store").exists(), "fetched"
     assert not list(run.chat.rglob("*.before-install")), "nothing left behind"
     assert not list(run.chat.rglob(".installing"))
-    (install,) = (c for c in installs(run) if "embeddings_manager install" in c)
-    # The chatbot's own image and folder, as root, with the host's network.
-    assert install.startswith("run --rm --net=host --user 0:0 ")
-    assert f" -v {run.chat}:/app/embeddings " in install
-    assert f" -v {run.work}:/release-run:ro " in install
-    assert install.endswith(f" {BUNDLE} {GUIDE_BUNDLE}")
-    assert "chown" in install, "what root writes goes back to the folder's owner"
+    (fetch,) = (c for c in installs(run) if "embeddings_manager pull" in c)
+    # The chatbot's own image and folder, as root, with the host's network;
+    # fetched into a staging folder while the chatbot runs.
+    assert fetch.startswith("run --rm --net=host --user 0:0 -e BUILT_IDS ")
+    assert f" -v {run.chat}:/chat " in fetch
+    assert f" -v {run.chat}/.release-staging:/app/embeddings " in fetch
+    assert f" -v {run.work}:/release-run:ro " in fetch
+    assert fetch.endswith(f" {BUNDLE} {GUIDE_BUNDLE}")
+    assert "chown" in fetch, "what root writes goes back to the folder's owner"
+    assert not (run.chat / ".release-staging").exists()
     calls = run.calls()
-    restarts = [c for c in calls if c.startswith("restart ")]
-    assert restarts == ["restart c1 c2"], "the chatbot, not its database"
+    order = [c.split()[0] for c in calls if c.split()[0] in ("stop", "start", "exec")]
+    assert order == ["stop", "start", "exec", "exec"], "fetched before the stop"
+    assert lifecycle(run) == ["stop c1 c2", "start c1 c2"], "not the database"
+    first_stop = calls.index("stop c1 c2")
+    assert any("embeddings_manager pull" in c for c in calls[:first_stop])
     asked = [c for c in calls if c.startswith("exec ")]
     assert [c.split()[1] for c in asked] == ["c1", "c2"]
     assert all(c.endswith(" 99 300") for c in asked)
@@ -737,8 +759,7 @@ def test_a_replaced_bundle_is_put_back_when_the_chatbot_fails(run: Run) -> None:
     ).read_text() == '{"commit": "old"}'
     assert current(run) == [OLD, GUIDE_BUNDLE]
     assert not list(run.chat.rglob("*.before-install"))
-    restarts = [c for c in run.calls() if c.startswith("restart ")]
-    assert restarts == ["restart c1 c2", "restart c1 c2"]
+    assert lifecycle(run) == ["stop c1 c2", "start c1 c2", "restart c1 c2"]
     (asked,) = (c for c in run.calls() if c.startswith("exec "))
     assert asked.endswith(" 99 7"), "the first that fails stops the asking"
 
@@ -758,7 +779,51 @@ def test_a_failed_install_puts_back_and_restarts_nothing(run: Run) -> None:
     assert run("install", "99", FAKE_FAIL_INSTALL=GUIDE_BUNDLE).returncode == 1
     assert current(run) == [OLD, OLD_GUIDE]
     assert not (run.chat / "current.before-install").exists()
-    assert not any(c.startswith(("restart ", "exec ")) for c in run.calls())
+    assert not (run.chat / ".release-staging").exists()
+    assert lifecycle(run) == [], "a failed fetch is before the chatbot is stopped"
+    assert not any(c.startswith("exec ") for c in run.calls())
+
+
+def test_what_an_earlier_run_left_is_not_taken_for_built(run: Run) -> None:
+    """A bundle in the run's folder that the preflight did not plan, or did not
+    finish, says nothing of what is published."""
+    server(run, (BUNDLE, '{"id": "here"}'))
+    built(run, BUNDLE, '{"id": "an earlier run"}', planned=False)
+    built(run, GUIDE_BUNDLE, '{"id": "unfinished"}')
+    (run.work / GUIDE_BUNDLE / ".incomplete").write_text("")
+    result = run("install", "99")
+    assert result.returncode == 0, result.stderr
+    assert (run.chat / BUNDLE / "manifest.json").read_text() == '{"id": "here"}'
+
+
+def test_the_user_guide_published_again(run: Run) -> None:
+    """The rerun: Reactome kept as published, the User Guide replaced."""
+    reactome = f'{{"id": "{BUNDLE}"}}'
+    server(run, (BUNDLE, reactome), (GUIDE_BUNDLE, '{"commit": "old"}'))
+    (run.chat / "current").write_text(f"{BUNDLE}\n{GUIDE_BUNDLE}\n")
+    built(run, BUNDLE, reactome, planned=False)
+    built(run, GUIDE_BUNDLE, f'{{"id": "{GUIDE_BUNDLE}"}}')
+    result = run("install", "99")
+    assert result.returncode == 0, result.stderr
+    assert f"{BUNDLE}: the copy here is kept." in result.stdout
+    assert not (run.chat / BUNDLE / "store").exists()
+    assert (run.chat / GUIDE_BUNDLE / "store").exists()
+    assert sorted(current(run)) == [BUNDLE, GUIDE_BUNDLE]
+    assert not list(run.chat.rglob("*.before-install"))
+
+
+def test_a_failed_swap_puts_the_replaced_copy_back(run: Run) -> None:
+    server(run, (GUIDE_BUNDLE, '{"commit": "old"}'))
+    (run.chat / "current").write_text(f"{OLD}\n{GUIDE_BUNDLE}\n")
+    built(run, GUIDE_BUNDLE, f'{{"id": "{GUIDE_BUNDLE}"}}')
+    result = run("install", "99", FAKE_FAIL_USE=GUIDE_BUNDLE)
+    assert result.returncode == 1
+    assert (
+        run.chat / GUIDE_BUNDLE / "manifest.json"
+    ).read_text() == '{"commit": "old"}'
+    assert current(run) == [OLD, GUIDE_BUNDLE]
+    assert not list(run.chat.rglob("*.before-install"))
+    assert lifecycle(run) == ["stop c1 c2", "restart c1 c2"]
 
 
 def test_a_part_unpacked_bundle_is_fetched_again(run: Run) -> None:
@@ -826,8 +891,7 @@ def test_an_aborted_install_puts_back_and_restarts(run: Run) -> None:
     process.terminate()
     assert process.wait(timeout=20) == 1
     assert current(run) == [OLD, OLD_GUIDE]
-    restarts = [c for c in run.calls() if c.startswith("restart ")]
-    assert restarts == ["restart c1 c2", "restart c1 c2"]
+    assert lifecycle(run) == ["stop c1 c2", "start c1 c2", "restart c1 c2"]
 
 
 def test_install_needs_free_space_in_the_chatbots_folder(run: Run) -> None:
@@ -848,4 +912,4 @@ def test_a_chatbot_without_the_status_endpoint_keeps_the_bundles_unstable(
     assert "no status endpoint" in result.stderr
     assert sorted(current(run)) == [BUNDLE, GUIDE_BUNDLE]
     assert not (run.chat / "current.before-install").exists()
-    assert [c for c in run.calls() if c.startswith("restart ")] == ["restart c1 c2"]
+    assert lifecycle(run) == ["stop c1 c2", "start c1 c2"]
