@@ -129,8 +129,14 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   for the website's release checks to confirm the chat serves release N; tests in
   `tests/api/test_status_endpoint.py` and the captcha gate probe; documented in
   `deploy/rebuilding-embeddings.md` (#347)
-- [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
-  hand from the release server's copy, so release 99's comparison has a previous bundle
+- [x] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
+  hand from the release server's copy, so release 99's comparison has a previous bundle.
+  Done by hand on 2026-12-16, after the first run: the release server's served copy
+  (`openai/text-embedding-3-large`, schema 2), pushed in the `9e4bdda` image with the
+  server's role; then `embeddings.sh compare 99` against the run's built bundle: 78/120
+  results changed (65%), over `UNSTABLE_ABOVE`; 50 of them only reordered, the other 28
+  sharing 92% of their documents on average. No `userguide/Release98` exists, so the
+  User Guide was not compared (#PRNUM)
 
 ## Dependencies
 
