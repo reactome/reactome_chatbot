@@ -43,7 +43,7 @@ user, the chatbot's other secrets (research R4).
 | `Check` | `deploy/release/embeddings.sh check "$RELEASE"` | any check of research R7 fails, for either bundle |
 | `Compare` | `deploy/release/embeddings.sh compare "$RELEASE"`, with `openai-embeddings-api-key`; exit 3 marks the run **unstable** and the run goes on (research R12) | the comparison fails otherwise: the new bundle cannot be searched, or the script errs |
 | `Publish` | `deploy/release/embeddings.sh publish "$RELEASE"` | the check fails again, the key is taken, the write is refused, or the bundle is not then readable anonymously |
-| `Install` | `deploy/release/embeddings.sh install "$RELEASE"`: both of the release's bundles into the chatbot running on the server, with its own image; the chatbot restarted and its status endpoint asked that it serves them; exit 3, no one chatbot to install into, or one whose image has no status endpoint (installed, and up, but what it serves cannot be asked), marks the run **unstable** (FR-018) | the install fails, or the restarted chatbot does not serve the release within `STATUS_TIMEOUT`: its previous `embeddings/current` is put back and it is restarted again |
+| `Install` | `deploy/release/embeddings.sh install "$RELEASE"`: both of the release's bundles into the chatbot running on the server, with its own image; the chatbot restarted and its status endpoint asked that it serves them; exit 3, no one chatbot to install into, too little free space in its folder, or one whose image has no status endpoint (installed, and up, but what it serves cannot be asked), marks the run **unstable** (FR-018) | the install fails, the restarted chatbot does not serve the release within `STATUS_TIMEOUT`, or the run is aborted: its previous `embeddings/current` is put back, and a restarted chatbot restarted again |
 
 Each run builds, checks and publishes the bundles the preflight found unpublished:
 `<model>/reactome/Release<N>` and `<model>/userguide/Release<N>`. A published one is
@@ -74,7 +74,8 @@ run) and `embeddings-run/**/manifest.json`. Nothing else of the bundles.
 | `UNSTABLE_ABOVE` | `0.5` | the share of question-collection results that may change before `compare` exits 3 |
 | `ACCEPT_DROP`, `ACCEPT_DROP_REASON` | the job's parameters | an accepted drop; passed to every call of the module by name |
 | `STARTED_BY` (or `BUILD_USER_ID`) | the build's causes | who started the run, recorded with an accepted drop |
-| `CHATBOT_PROJECT` | `reactome_chatbot` | the Compose project of the chatbot `install` installs into: its running containers that mount an embeddings folder at `/app/embeddings`; they must mount one folder and run one image, or `install` exits 3 |
+| `CHATBOT_PROJECT` | `reactome_chatbot` | the Compose project of the chatbot `install` installs into: its running containers, not one-off ones, that mount an embeddings folder at `/app/embeddings`, compared by image id; they must mount one folder and run one image, or `install` exits 3 |
+| `MIN_INSTALL_FREE_GB` | `6` | free space `install` requires in the chatbot's embeddings folder: a Reactome bundle and its archive while it is unpacked |
 | `STATUS_TIMEOUT` | `300` | seconds each restarted chatbot container has to answer `GET <CHAINLIT_URI>/api/status` with both bundles of the release |
 
 Exit status 0 on success; anything else fails the stage.

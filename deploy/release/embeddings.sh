@@ -88,6 +88,9 @@ UNSTABLE_ABOVE=${UNSTABLE_ABOVE:-0.5}
 # each restarted container has to answer its status endpoint with the release.
 CHATBOT_PROJECT=${CHATBOT_PROJECT:-reactome_chatbot}
 STATUS_TIMEOUT=${STATUS_TIMEOUT:-300}
+# Free space install needs in the chatbot's embeddings folder, in GB: a
+# Reactome bundle's archive while it is unpacked (1.3) and the bundle (3.4).
+MIN_INSTALL_FREE_GB=${MIN_INSTALL_FREE_GB:-6}
 
 KINDS="reactome userguide"
 bundle_of() { echo "$MODEL/$1/Release$RELEASE"; }
@@ -382,13 +385,16 @@ compare() {
 find_chatbot() {
     local ids id dir image
     CHATBOTS="" CHATBOT_DIR="" CHATBOT_IMAGE=""
-    ids=$(docker ps -q --filter "label=com.docker.compose.project=$CHATBOT_PROJECT")
+    # Not one-off containers (`docker compose run`): nothing serves in them.
+    ids=$(docker ps -q --filter "label=com.docker.compose.project=$CHATBOT_PROJECT" \
+        --filter label=com.docker.compose.oneoff=False)
     for id in $ids; do
         dir=$(docker inspect -f \
             '{{range .Mounts}}{{if eq .Destination "/app/embeddings"}}{{.Source}}{{end}}{{end}}' \
             "$id")
         [ -n "$dir" ] || continue
-        image=$(docker inspect -f '{{.Config.Image}}' "$id")
+        # The image itself, not its tag, which may have moved since it started.
+        image=$(docker inspect -f '{{.Image}}' "$id")
         if [ -n "$CHATBOT_DIR" ] && [ "$dir" != "$CHATBOT_DIR" ]; then
             echo "The chatbot's containers mount two embeddings folders, $CHATBOT_DIR" \
                 "and $dir: not installed. Install by hand (deploy/rebuilding-embeddings.md)." >&2
@@ -435,7 +441,7 @@ serves_release() {
     for id in $CHATBOTS; do
         status=0
         docker exec "$id" python -c '
-import json, os, sys, time, urllib.request
+import json, os, sys, time, urllib.error, urllib.request
 release, deadline = int(sys.argv[1]), time.time() + float(sys.argv[2])
 uri = os.environ.get("CHAINLIT_URI") or "/chat"
 url, last = f"http://127.0.0.1:8000{uri}/api/status", "no answer"
@@ -452,6 +458,9 @@ while time.time() < deadline:
             print(f"{uri}: serves release {release}: {json.dumps(wanted)}")
             sys.exit(0)
         last = json.dumps(served)
+    except urllib.error.HTTPError as error:
+        said = error.read()[:500].decode("utf-8", "replace")
+        last = f"{error.code}: {said}"
     except Exception as error:
         last = str(error)
     time.sleep(5)
@@ -467,53 +476,92 @@ sys.exit(1)
     return "$worst"
 }
 
+# Puts back the bundles the chatbot used before, if they were noted, and
+# restarts it if it was restarted. For any failure after the install began,
+# and for an aborted run: never stops at its own failure.
+put_back() {
+    trap - INT TERM
+    echo "Putting back the bundles the chatbot used before." >&2
+    in_chatbot '
+if [ -f /app/embeddings/current.before-install ]; then
+    mv /app/embeddings/current.before-install /app/embeddings/current
+fi
+./bin/embeddings_manager which' ||
+        echo "Could not put back embeddings/current: see the log above." >&2
+    if [ "$RESTARTED" = 1 ]; then
+        # shellcheck disable=SC2086 # one argument per container
+        docker restart $CHATBOTS ||
+            echo "Could not restart the chatbot: it needs a person now." >&2
+    fi
+}
+
 # The release's bundles into the chatbot running here (FR-018): installed from
 # the public location, as a person would, with the chatbot's own image, so
-# what it serves is what was published. A bundle already in the folder is
-# used, not fetched again. The chatbot is restarted to load them, and asked
-# that it serves them. If it does not, `embeddings/current` is put back and the
-# chatbot restarted again: the old bundles stay in the folder for that.
+# what it serves is what was published. A bundle already whole in the folder
+# is used, not fetched again; one left part-unpacked is fetched again. The
+# chatbot is restarted to load them, and asked that it serves them. If the
+# install fails, the chatbot does not serve them, or the run is aborted,
+# `embeddings/current` is put back (the old bundles stay in the folder for
+# that) and a restarted chatbot restarted again.
 install_on_server() {
     find_chatbot
     echo "The chatbot:$CHATBOTS, image $CHATBOT_IMAGE, embeddings in $CHATBOT_DIR."
+    local free_kb
+    free_kb=$(df -Pk "$CHATBOT_DIR" | awk 'NR == 2 { print $4 }')
+    if [ "$free_kb" -lt $((MIN_INSTALL_FREE_GB * 1024 * 1024)) ]; then
+        echo "$((free_kb / 1024 / 1024)) GB free in $CHATBOT_DIR, and installing a" \
+            "bundle needs $MIN_INSTALL_FREE_GB GB: not installed. Retire an old bundle" \
+            "and install by hand (deploy/rebuilding-embeddings.md)." >&2
+        exit 3
+    fi
     local ids="" kind
     for kind in $KINDS; do
         ids="$ids $(bundle_of "$kind")"
     done
+    RESTARTED=0
+    trap 'put_back; exit 1' INT TERM
     # shellcheck disable=SC2086 # one argument per bundle
-    in_chatbot '
+    if ! in_chatbot '
+if [ ! -f /app/embeddings/current ]; then
+    echo "No embeddings/current in the embeddings folder: install by hand." >&2
+    exit 1
+fi
 cp -p /app/embeddings/current /app/embeddings/current.before-install
 echo "In use before:"
 ./bin/embeddings_manager which
 for id; do
-    if [ -f "/app/embeddings/$id/manifest.json" ]; then
+    dir=/app/embeddings/$id
+    if [ -f "$dir/manifest.json" ] && [ ! -e "$dir/.installing" ]; then
         ./bin/embeddings_manager use "$id"
     else
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        : >"$dir/.installing"
         ./bin/embeddings_manager install "$id"
+        rm "$dir/.installing"
     fi
-done' $ids
+done' $ids; then
+        put_back
+        exit 1
+    fi
+    RESTARTED=1
     # shellcheck disable=SC2086 # one argument per container
     docker restart $CHATBOTS
     local status=0
     serves_release || status=$?
-    if [ "$status" != 1 ]; then
-        in_chatbot 'rm -f /app/embeddings/current.before-install'
-        if [ "$status" = 4 ]; then
-            echo "Release $RELEASE's bundles are installed and the chatbot is up, but its" \
-                "image has no status endpoint to say what it serves: check an answer," \
-                "and move the server to an image with GET <CHAINLIT_URI>/api/status." >&2
-            exit 3
-        fi
-        return
+    if [ "$status" = 1 ]; then
+        echo "The chatbot does not serve release $RELEASE's bundles." >&2
+        put_back
+        exit 1
     fi
-    echo "The chatbot does not serve release $RELEASE's bundles: putting back the" \
-        "bundles it used before." >&2
-    in_chatbot '
-mv /app/embeddings/current.before-install /app/embeddings/current
-./bin/embeddings_manager which'
-    # shellcheck disable=SC2086 # one argument per container
-    docker restart $CHATBOTS
-    exit 1
+    trap - INT TERM
+    in_chatbot 'rm -f /app/embeddings/current.before-install'
+    if [ "$status" = 4 ]; then
+        echo "Release $RELEASE's bundles are installed and the chatbot is up, but its" \
+            "image has no status endpoint to say what it serves: check an answer," \
+            "and move the server to an image with GET <CHAINLIT_URI>/api/status." >&2
+        exit 3
+    fi
 }
 
 case $ACTION in

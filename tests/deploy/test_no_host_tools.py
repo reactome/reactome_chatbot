@@ -70,6 +70,7 @@ ALLOWED = {
     "export",
     "shift",
     "read",
+    "trap",
     "cd",
     "test",
     "[",

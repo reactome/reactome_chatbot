@@ -155,16 +155,21 @@ the chatbot running on the server the step runs on (FR-018). It finds the chatbo
 as the running containers of Compose project `reactome_chatbot` (`CHATBOT_PROJECT`)
 that mount an embeddings folder at `/app/embeddings`, and uses their folder and their
 image, so the bundles are installed as the image that will read them installs them.
-In that image, as root, it notes the bundles in use, then for each bundle `use`s it
-if it is already in the folder and `install`s it from the public location if not;
-what root wrote is given back to the folder's owner. It restarts those containers,
+One-off containers (`docker compose run`) are not counted. With free space checked
+in the folder first (`MIN_INSTALL_FREE_GB`, 6), it then works in that image, as root:
+it notes the bundles in use, then for each bundle `use`s it if it is already whole in
+the folder and `install`s it from the public location if not (one whose unpacking was
+cut short is fetched again); what root wrote is given back to the folder's owner. It restarts those containers,
 not the database, and asks each for `GET <CHAINLIT_URI>/api/status` until both
 bundles report release N with documents (`STATUS_TIMEOUT`, 300 seconds).
 
-If a container does not, the stage puts back `embeddings/current` as it was,
-restarts the chatbot again and fails: the old bundles are still in the folder. If
+If the install fails, a container does not answer so, or the run is aborted, the
+stage puts back `embeddings/current` as it was, restarts the chatbot again if it had
+restarted it, and fails: the old bundles are still in the folder. If
 there is no chatbot running, or the containers mount two folders or run two images,
-nothing is installed and the run is marked unstable: install by hand, as below.
+nothing is installed and the run is marked unstable: install by hand, as below. So
+too with too little free space. Running the job again does not retry the install:
+its preflight stops when both bundles are published.
 
 A chatbot image older than the status endpoint (#347) answers it with the chat's
 page: the bundles stay installed, the chatbot is up, and the run is marked unstable,
