@@ -117,9 +117,9 @@ def problems(text: str, contract: str) -> list[str]:
     code = code_of(text)
     for stage, action in UNSTABLE_ON_3.items():
         body = dict(stages(code)).get(stage, "")
-        pattern = unstable_script(action)
-        if pattern.search(body):
-            code = code.replace(body, pattern.sub(plain_step(action), body, count=1), 1)
+        wrapper = unstable_script(action)
+        if wrapper.search(body):
+            code = code.replace(body, wrapper.sub(plain_step(action), body, count=1), 1)
 
     # Parameters: the contract's, each a string, empty unless a person sets it.
     found_parameters = parameters_of(code)
