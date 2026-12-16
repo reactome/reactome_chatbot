@@ -99,6 +99,23 @@ pipeline {
         sh 'deploy/release/embeddings.sh publish "$RELEASE"'
       }
     }
+
+    // The published bundles into the chatbot running on this server, which is
+    // restarted and asked that it serves them; put back if it does not. Exit 3,
+    // no one chatbot here to install into or one too old to say what it serves,
+    // marks the run unstable: a person reads the log.
+    stage('Install') {
+      steps {
+        script {
+          def status = sh(script: 'deploy/release/embeddings.sh install "$RELEASE"', returnStatus: true)
+          if (status == 3) {
+            unstable('The bundles are published; installing them needs a person: read the Install log.')
+          } else if (status != 0) {
+            error("deploy/release/embeddings.sh install exited ${status}.")
+          }
+        }
+      }
+    }
   }
 
   post {

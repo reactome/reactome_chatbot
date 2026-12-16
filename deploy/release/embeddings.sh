@@ -2,7 +2,7 @@
 # The embeddings release step's host side (spec 016,
 # specs/016-embeddings-release-step/contracts/jenkins-job.md).
 #
-#   deploy/release/embeddings.sh <preflight|build|check|compare|publish> <release>
+#   deploy/release/embeddings.sh <preflight|build|check|compare|publish|install> <release>
 #
 # The Jenkinsfile runs one action per stage. Each run builds two bundles: the
 # Reactome bundle, from the release's graph, and the User Guide bundle, from
@@ -25,6 +25,12 @@
 #              UNSTABLE_ABOVE, for the Jenkinsfile to mark the run unstable
 #   publish    the same checks, then one conditional upload each, with the
 #              server's role
+#   install    the release's published bundles into the chatbot running on this
+#              server, with that chatbot's own image; the chatbot restarted and
+#              its status endpoint asked that it serves them; put back as it was
+#              if it does not. Exits 3 when there is no one chatbot to install
+#              into, or its image is too old to say what it serves, for the
+#              Jenkinsfile to mark the run unstable
 #
 # What preflight decides is written under $WORK/state/, and read by the later
 # stages: which bundles to build, and the website commit, resolved once.
@@ -36,7 +42,7 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 <preflight|build|check|compare|publish> <release>" >&2
+    echo "usage: $0 <preflight|build|check|compare|publish|install> <release>" >&2
     exit 64
 }
 [ $# -eq 2 ] || usage
@@ -76,6 +82,12 @@ GUIDE_FOLDER=projects/website-angular/content/documentation
 # The share of question-collection results that may change before the
 # comparison marks the run unstable (research R12). Not a gate: a person reads it.
 UNSTABLE_ABOVE=${UNSTABLE_ABOVE:-0.5}
+
+# The chatbot install finds: the running containers of this Compose project
+# that mount an embeddings folder at /app/embeddings. How long, in seconds,
+# each restarted container has to answer its status endpoint with the release.
+CHATBOT_PROJECT=${CHATBOT_PROJECT:-reactome_chatbot}
+STATUS_TIMEOUT=${STATUS_TIMEOUT:-300}
 
 KINDS="reactome userguide"
 bundle_of() { echo "$MODEL/$1/Release$RELEASE"; }
@@ -363,11 +375,153 @@ compare() {
     fi
 }
 
+# The chatbot on this server, into $CHATBOTS (container ids), $CHATBOT_DIR (the
+# embeddings folder they mount) and $CHATBOT_IMAGE (the image they run). Exits 3
+# when there is none, or more than one folder or image: which chatbot the
+# bundles go to is then a person's decision.
+find_chatbot() {
+    local ids id dir image
+    CHATBOTS="" CHATBOT_DIR="" CHATBOT_IMAGE=""
+    ids=$(docker ps -q --filter "label=com.docker.compose.project=$CHATBOT_PROJECT")
+    for id in $ids; do
+        dir=$(docker inspect -f \
+            '{{range .Mounts}}{{if eq .Destination "/app/embeddings"}}{{.Source}}{{end}}{{end}}' \
+            "$id")
+        [ -n "$dir" ] || continue
+        image=$(docker inspect -f '{{.Config.Image}}' "$id")
+        if [ -n "$CHATBOT_DIR" ] && [ "$dir" != "$CHATBOT_DIR" ]; then
+            echo "The chatbot's containers mount two embeddings folders, $CHATBOT_DIR" \
+                "and $dir: not installed. Install by hand (deploy/rebuilding-embeddings.md)." >&2
+            exit 3
+        fi
+        if [ -n "$CHATBOT_IMAGE" ] && [ "$image" != "$CHATBOT_IMAGE" ]; then
+            echo "The chatbot's containers run two images, $CHATBOT_IMAGE and $image:" \
+                "not installed. Install by hand (deploy/rebuilding-embeddings.md)." >&2
+            exit 3
+        fi
+        CHATBOTS="$CHATBOTS $id" CHATBOT_DIR=$dir CHATBOT_IMAGE=$image
+    done
+    if [ -z "$CHATBOTS" ]; then
+        echo "No chatbot of Compose project $CHATBOT_PROJECT is running here: the" \
+            "bundles are published, not installed. Install by hand" \
+            "(deploy/rebuilding-embeddings.md)." >&2
+        exit 3
+    fi
+}
+
+# A shell script run as root in the chatbot's own image, with its embeddings
+# folder: what root writes is then given to the folder's owner, so the folder
+# stays the server's, not the job's.
+#   in_chatbot script [args]...
+in_chatbot() {
+    local script=$1
+    shift
+    docker run --rm --net=host --user 0:0 -v "$CHATBOT_DIR:/app/embeddings" \
+        --entrypoint sh "$CHATBOT_IMAGE" -c "owner=\$(stat -c %u:%g /app/embeddings)
+trap 'find /app/embeddings -user 0 -exec chown \"\$owner\" {} +' EXIT
+set -e
+$script" sh "$@"
+}
+
+# Each chatbot container answers GET <CHAINLIT_URI>/api/status with both
+# bundles of the release, the Reactome one holding documents, within
+# STATUS_TIMEOUT seconds of its restart. Asked from inside the container, with
+# its own Python: the host has no client, and the port is the container's.
+# Returns 1 if one does not, and 4 if one answers with a page and not the
+# status (an image older than the endpoint, #347): it is up, and what it
+# serves cannot be asked.
+serves_release() {
+    local id status worst=0
+    for id in $CHATBOTS; do
+        status=0
+        docker exec "$id" python -c '
+import json, os, sys, time, urllib.request
+release, deadline = int(sys.argv[1]), time.time() + float(sys.argv[2])
+uri = os.environ.get("CHAINLIT_URI") or "/chat"
+url, last = f"http://127.0.0.1:8000{uri}/api/status", "no answer"
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen(url, timeout=30) as answer:
+            kind, body = answer.headers.get_content_type(), answer.read()
+        if kind != "application/json":
+            print(f"{uri}: up, with no status endpoint (an image older than #347)")
+            sys.exit(4)
+        served = json.loads(body)["embeddings"]
+        wanted = {k: served.get(k, {}) for k in ("reactome", "userguide")}
+        if all(b.get("release") == release and b.get("documents") for b in wanted.values()):
+            print(f"{uri}: serves release {release}: {json.dumps(wanted)}")
+            sys.exit(0)
+        last = json.dumps(served)
+    except Exception as error:
+        last = str(error)
+    time.sleep(5)
+print(f"{uri}: does not serve release {release}: {last}", file=sys.stderr)
+sys.exit(1)
+' "$RELEASE" "$STATUS_TIMEOUT" || status=$?
+        case $status in
+        0) ;;
+        4) worst=4 ;;
+        *) return 1 ;;
+        esac
+    done
+    return "$worst"
+}
+
+# The release's bundles into the chatbot running here (FR-018): installed from
+# the public location, as a person would, with the chatbot's own image, so
+# what it serves is what was published. A bundle already in the folder is
+# used, not fetched again. The chatbot is restarted to load them, and asked
+# that it serves them. If it does not, `embeddings/current` is put back and the
+# chatbot restarted again: the old bundles stay in the folder for that.
+install_on_server() {
+    find_chatbot
+    echo "The chatbot:$CHATBOTS, image $CHATBOT_IMAGE, embeddings in $CHATBOT_DIR."
+    local ids="" kind
+    for kind in $KINDS; do
+        ids="$ids $(bundle_of "$kind")"
+    done
+    # shellcheck disable=SC2086 # one argument per bundle
+    in_chatbot '
+cp -p /app/embeddings/current /app/embeddings/current.before-install
+echo "In use before:"
+./bin/embeddings_manager which
+for id; do
+    if [ -f "/app/embeddings/$id/manifest.json" ]; then
+        ./bin/embeddings_manager use "$id"
+    else
+        ./bin/embeddings_manager install "$id"
+    fi
+done' $ids
+    # shellcheck disable=SC2086 # one argument per container
+    docker restart $CHATBOTS
+    local status=0
+    serves_release || status=$?
+    if [ "$status" != 1 ]; then
+        in_chatbot 'rm -f /app/embeddings/current.before-install'
+        if [ "$status" = 4 ]; then
+            echo "Release $RELEASE's bundles are installed and the chatbot is up, but its" \
+                "image has no status endpoint to say what it serves: check an answer," \
+                "and move the server to an image with GET <CHAINLIT_URI>/api/status." >&2
+            exit 3
+        fi
+        return
+    fi
+    echo "The chatbot does not serve release $RELEASE's bundles: putting back the" \
+        "bundles it used before." >&2
+    in_chatbot '
+mv /app/embeddings/current.before-install /app/embeddings/current
+./bin/embeddings_manager which'
+    # shellcheck disable=SC2086 # one argument per container
+    docker restart $CHATBOTS
+    exit 1
+}
+
 case $ACTION in
 preflight) preflight ;;
 build) build ;;
 check) each check ;;
 compare) compare ;;
 publish) each publish ;;
+install) install_on_server ;;
 *) usage ;;
 esac
