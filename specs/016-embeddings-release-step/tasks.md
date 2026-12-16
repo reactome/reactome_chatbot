@@ -128,7 +128,7 @@ Labels: **[owner]** needs the owner of the release Jenkins or the AWS account;
   an `error` per unreadable bundle, 503 without a usable `reactome` bundle; public,
   for the website's release checks to confirm the chat serves release N; tests in
   `tests/api/test_status_endpoint.py` and the captcha gate probe; documented in
-  `deploy/rebuilding-embeddings.md` (#PR)
+  `deploy/rebuilding-embeddings.md` (#347)
 - [ ] T030 [owner] Publish `reactome/Release98` to S3 by the step's first run, or by
   hand from the release server's copy, so release 99's comparison has a previous bundle
 
